@@ -128,7 +128,7 @@ struct Vision::Impl {
          t->type != GgmlType::kBF16 && t->type != GgmlType::kQ8_0))
       throw std::runtime_error("invalid or unsupported LFM3 vision tensor: " +
                                name);
-    const auto bytes = quant::EncodedSizeBytes(t->type, count);
+    const auto bytes = core::EncodedSizeBytes(t->type, count);
     if (!bytes || bytes != t->size_bytes ||
         (t->type == GgmlType::kQ8_0 && cols % 32))
       throw std::runtime_error("invalid d1 vision tensor bytes: " + name);

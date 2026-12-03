@@ -33,11 +33,11 @@ struct Binder {
       default:
         throw std::runtime_error("unsupported tensor format: " + name);
     }
-    const auto block = quant::QuantizedBlockElements(t->type);
+    const auto block = core::QuantizedBlockElements(t->type);
     if (block && cols % block)
       throw std::runtime_error("unaligned quantized row: " + name);
     const auto bytes =
-        quant::EncodedSizeBytes(t->type, std::size_t(cols) * rows);
+        core::EncodedSizeBytes(t->type, std::size_t(cols) * rows);
     if (!bytes || bytes != t->size_bytes)
       throw std::runtime_error("invalid tensor bytes: " + name);
     return {t->data, t->type, cols, rows, bytes};

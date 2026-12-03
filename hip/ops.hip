@@ -2238,7 +2238,7 @@ void Dense(const Tensor& w, const float* x, float* out, int n, hipStream_t s,
     F16Dense<<<dim3((w.rows + 3) / 4, n), 128, 0, s>>>(w, x, out, n);
   else if (n == 1)
     LaunchGEMV(w.data, w.type, x, out, w.rows, w.cols, s);
-  else if (quant::QuantizedBlockElements(w.type))
+  else if (core::QuantizedBlockElements(w.type))
     LaunchBatchedQuantGEMMFp32(w.type, w.data, x, out, n, w.rows, w.cols, s);
   else if (w.type == core::GgmlType::kBF16)
     LaunchExactBf16GEMMFp32SmallBatch(w.data, x, out, n, w.rows, w.cols, s);
