@@ -1,0 +1,150 @@
+{
+  "schema": "gufo-model-bench/1",
+  "category": "tts",
+  "model": {
+    "id": "LFM3-Audio-2B",
+    "docs": "lfm3-audio",
+    "label": "LFM3-Audio 2B"
+  },
+  "files": {
+    "weights": "LFM3-Audio-2B-Q8_0.gguf",
+    "mmproj": "mmproj-LFM3-Audio-2B-BF16.gguf"
+  },
+  "variants": {
+    "default": {
+      "label": "Q8_0",
+      "requires": [
+        "weights",
+        "mmproj"
+      ],
+      "request": {
+        "voice": "female"
+      },
+      "voice_note": "the checkpoint's female voice"
+    }
+  },
+  "gufo": {
+    "service": "tts",
+    "readiness": "/ready",
+    "args": [
+      "--mmproj",
+      "{mmproj}"
+    ]
+  },
+  "tables": {
+    "single-request": {
+      "title": "Single request, buffered WAV",
+      "fixed": {
+        "frames": 64,
+        "audio_s": 5.12,
+        "transport": "WAV",
+        "concurrency": 1
+      },
+      "axes": [
+        "model_variant"
+      ],
+      "metrics": [
+        "wall_s",
+        "rtf"
+      ],
+      "text": "When the first light reaches the harbor, speak gently, with quiet confidence and a warm, resonant tone. The boats are still resting beside the old wooden pier, and the town is slowly waking to another bright morning.",
+      "frames": 64
+    },
+    "streaming": {
+      "title": "Single request, streamed PCM",
+      "fixed": {
+        "frames": 64,
+        "audio_s": 5.12,
+        "transport": "PCM HTTP",
+        "concurrency": 1
+      },
+      "axes": [
+        "model_variant"
+      ],
+      "metrics": [
+        "first_audio_s",
+        "wall_s"
+      ],
+      "text": "When the first light reaches the harbor, speak gently, with quiet confidence and a warm, resonant tone. The boats are still resting beside the old wooden pier, and the town is slowly waking to another bright morning.",
+      "frames": 64,
+      "sample": "Gufo runs speech models on your own machine. This voice was generated on the computer that measured the numbers on this page."
+    },
+    "multi-request": {
+      "title": "Concurrency",
+      "description": "Wall time of each 64-frame request and the summed real-time speed of the group.",
+      "fixed": {
+        "frames": 64
+      },
+      "axes": [
+        "concurrency",
+        "model_variant"
+      ],
+      "concurrency": [
+        1,
+        2,
+        4,
+        8
+      ],
+      "metrics": [
+        "wall_s",
+        "realtime_speed_x"
+      ],
+      "display": {
+        "columns": "model_variant"
+      },
+      "text": "When the first light reaches the harbor, speak gently, with quiet confidence and a warm, resonant tone. The boats are still resting beside the old wooden pier, and the town is slowly waking to another bright morning.",
+      "frames": 64
+    },
+    "concurrent-streaming": {
+      "title": "Concurrent streamed requests",
+      "description": "C streamed 64-frame requests at once: first audio and real-time speed of each request, and of the group together.",
+      "fixed": {
+        "frames": 64,
+        "transport": "PCM HTTP"
+      },
+      "axes": [
+        "model_variant",
+        "concurrency"
+      ],
+      "concurrency": [
+        1,
+        2,
+        4,
+        8
+      ],
+      "metrics": [
+        "first_audio_s",
+        "wall_s",
+        "request_realtime_speed_x",
+        "realtime_speed_x"
+      ],
+      "text": "When the first light reaches the harbor, speak gently, with quiet confidence and a warm, resonant tone. The boats are still resting beside the old wooden pier, and the town is slowly waking to another bright morning.",
+      "frames": 64
+    },
+    "loading": {
+      "title": "Loading time",
+      "fixed": {
+        "context": 4096
+      },
+      "axes": [
+        "model_variant"
+      ],
+      "metrics": [
+        "load_ready_s"
+      ]
+    },
+    "memory": {
+      "title": "Memory occupation",
+      "fixed": {},
+      "axes": [
+        "workload"
+      ],
+      "metrics": [
+        "peak_device_memory_bytes"
+      ],
+      "workload": "64 frames",
+      "text": "When the first light reaches the harbor, speak gently, with quiet confidence and a warm, resonant tone. The boats are still resting beside the old wooden pier, and the town is slowly waking to another bright morning.",
+      "frames": 64
+    }
+  }
+}
