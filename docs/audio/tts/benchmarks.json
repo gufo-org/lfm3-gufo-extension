@@ -1,0 +1,587 @@
+{
+  "schema": "gufo-benchmarks/2",
+  "model": {
+    "id": "lfm3-audio-tts",
+    "name": "LFM3-Audio 2B Q8_0",
+    "short": "LFM3-Audio",
+    "category": "tts",
+    "class": "companion",
+    "summary": "LFM3-Audio 2B speech synthesis, served through the lfm3 extension from the official Q8_0 GGUF and BF16 projector: buffered and streamed requests and concurrent streams.",
+    "format": "Official Q8_0 GGUF, BF16 projector",
+    "variants": {
+      "default": {
+        "label": "Q8_0"
+      }
+    }
+  },
+  "hosts": {
+    "7f965b419004259d44489a42e2c3af01698901a1c2e82c7aae360b1c57673df6": {
+      "cppStandard": "C++20",
+      "cpuArchitecture": "x86_64",
+      "cpuLogicalCores": 32,
+      "cpuModel": "AMD RYZEN AI MAX+ 395 w/ Radeon 8060S",
+      "cpuPhysicalCores": 16,
+      "cxxCompiler": "GCC 16.2.0",
+      "gpuArchitecture": "gfx1151",
+      "gpuComputeUnits": 40,
+      "gpuDriver": "amdgpu",
+      "gpuName": "AMD Radeon 8060S Graphics",
+      "gpuPciId": "1002:1586",
+      "kernelRelease": "7.3.7",
+      "memoryTotalBytes": 134304509952,
+      "memoryType": "LPDDR5X (Unified)",
+      "rocmVersion": "10.1.0",
+      "schemaVersion": "1.0.0",
+      "platform": "Strix Halo"
+    }
+  },
+  "engines": {
+    "gufo": {
+      "name": "Gufo",
+      "role": "subject"
+    }
+  },
+  "runs": {
+    "gufo-2026-12-19-5ada6d94-single-request": {
+      "engine": "gufo",
+      "version": "5ada6d94ec4abe3564115d7010fa2c665a3e2471",
+      "dirty": true,
+      "patch_id": "ddb1c29d886e1cf1fa8e3eb6c24522c22e2165f9",
+      "build": "nix-release",
+      "command": [
+        "gufo",
+        "serve",
+        "--port",
+        "47599",
+        "tts",
+        "--model",
+        "LFM3-Audio-2B-Q8_0.gguf",
+        "--served-model-name",
+        "bench",
+        "--mmproj",
+        "mmproj-LFM3-Audio-2B-BF16.gguf"
+      ],
+      "notes": [
+        "64 codec frames per request (max_new_tokens), buffered WAV, seed 42 + request index, sampling {}; 1 warm-up burst then 3 timed per level",
+        "wall time = the complete WAV response, client side"
+      ],
+      "date": "2026-12-19",
+      "host": "7f965b419004259d44489a42e2c3af01698901a1c2e82c7aae360b1c57673df6",
+      "extension": {
+        "name": "lfm3",
+        "version": "0.8.1",
+        "revision": "3db81de9434febe9fda34bda4dc1b8db8b5a45db"
+      }
+    },
+    "gufo-2026-12-19-5ada6d94-streaming": {
+      "engine": "gufo",
+      "version": "5ada6d94ec4abe3564115d7010fa2c665a3e2471",
+      "dirty": true,
+      "patch_id": "ddb1c29d886e1cf1fa8e3eb6c24522c22e2165f9",
+      "build": "nix-release",
+      "command": [
+        "gufo",
+        "serve",
+        "--port",
+        "36637",
+        "tts",
+        "--model",
+        "LFM3-Audio-2B-Q8_0.gguf",
+        "--served-model-name",
+        "bench",
+        "--mmproj",
+        "mmproj-LFM3-Audio-2B-BF16.gguf"
+      ],
+      "notes": [
+        "64 codec frames per request (max_new_tokens), streamed PCM over HTTP, seed 42 + request index, sampling {}; 1 warm-up burst then 3 timed per level",
+        "first audio = first PCM bytes, client side; real-time speed together = audio of the burst / its wall time"
+      ],
+      "date": "2026-12-19",
+      "host": "7f965b419004259d44489a42e2c3af01698901a1c2e82c7aae360b1c57673df6",
+      "extension": {
+        "name": "lfm3",
+        "version": "0.8.1",
+        "revision": "3db81de9434febe9fda34bda4dc1b8db8b5a45db"
+      }
+    },
+    "gufo-2026-12-19-5ada6d94-multi-request": {
+      "engine": "gufo",
+      "version": "5ada6d94ec4abe3564115d7010fa2c665a3e2471",
+      "dirty": true,
+      "patch_id": "ddb1c29d886e1cf1fa8e3eb6c24522c22e2165f9",
+      "build": "nix-release",
+      "command": [
+        "gufo",
+        "serve",
+        "--port",
+        "57941",
+        "tts",
+        "--model",
+        "LFM3-Audio-2B-Q8_0.gguf",
+        "--served-model-name",
+        "bench",
+        "--mmproj",
+        "mmproj-LFM3-Audio-2B-BF16.gguf"
+      ],
+      "notes": [
+        "64 codec frames per request (max_new_tokens), streamed PCM over HTTP, seed 42 + request index, sampling {}; 1 warm-up burst then 3 timed per level",
+        "first audio = first PCM bytes, client side; real-time speed together = audio of the burst / its wall time"
+      ],
+      "date": "2026-12-19",
+      "host": "7f965b419004259d44489a42e2c3af01698901a1c2e82c7aae360b1c57673df6",
+      "extension": {
+        "name": "lfm3",
+        "version": "0.8.1",
+        "revision": "3db81de9434febe9fda34bda4dc1b8db8b5a45db"
+      }
+    },
+    "gufo-2026-12-19-5ada6d94-concurrent-streaming": {
+      "engine": "gufo",
+      "version": "5ada6d94ec4abe3564115d7010fa2c665a3e2471",
+      "dirty": true,
+      "patch_id": "ddb1c29d886e1cf1fa8e3eb6c24522c22e2165f9",
+      "build": "nix-release",
+      "command": [
+        "gufo",
+        "serve",
+        "--port",
+        "49331",
+        "tts",
+        "--model",
+        "LFM3-Audio-2B-Q8_0.gguf",
+        "--served-model-name",
+        "bench",
+        "--mmproj",
+        "mmproj-LFM3-Audio-2B-BF16.gguf"
+      ],
+      "notes": [
+        "64 codec frames per request (max_new_tokens), streamed PCM over HTTP, seed 42 + request index, sampling {}; 1 warm-up burst then 3 timed per level",
+        "first audio = first PCM bytes, client side; real-time speed together = audio of the burst / its wall time"
+      ],
+      "date": "2026-12-19",
+      "host": "7f965b419004259d44489a42e2c3af01698901a1c2e82c7aae360b1c57673df6",
+      "extension": {
+        "name": "lfm3",
+        "version": "0.8.1",
+        "revision": "3db81de9434febe9fda34bda4dc1b8db8b5a45db"
+      }
+    },
+    "gufo-2026-12-19-5ada6d94-memory": {
+      "engine": "gufo",
+      "version": "5ada6d94ec4abe3564115d7010fa2c665a3e2471",
+      "dirty": true,
+      "patch_id": "ddb1c29d886e1cf1fa8e3eb6c24522c22e2165f9",
+      "build": "nix-release",
+      "command": [
+        "gufo",
+        "serve",
+        "--port",
+        "60749",
+        "tts",
+        "--model",
+        "LFM3-Audio-2B-Q8_0.gguf",
+        "--served-model-name",
+        "bench",
+        "--mmproj",
+        "mmproj-LFM3-Audio-2B-BF16.gguf"
+      ],
+      "notes": [
+        "peak device-global hipMemGetInfo used (total - free), sampled every 100 ms, minus the 2.38 GiB in use before the server started"
+      ],
+      "date": "2026-12-19",
+      "host": "7f965b419004259d44489a42e2c3af01698901a1c2e82c7aae360b1c57673df6",
+      "extension": {
+        "name": "lfm3",
+        "version": "0.8.1",
+        "revision": "3db81de9434febe9fda34bda4dc1b8db8b5a45db"
+      }
+    },
+    "gufo-2026-12-19-5ada6d94-loading": {
+      "engine": "gufo",
+      "version": "5ada6d94ec4abe3564115d7010fa2c665a3e2471",
+      "dirty": true,
+      "patch_id": "ddb1c29d886e1cf1fa8e3eb6c24522c22e2165f9",
+      "build": "nix-release",
+      "command": [
+        "gufo",
+        "serve",
+        "--port",
+        "46029",
+        "tts",
+        "--model",
+        "LFM3-Audio-2B-Q8_0.gguf",
+        "--served-model-name",
+        "bench",
+        "--mmproj",
+        "mmproj-LFM3-Audio-2B-BF16.gguf"
+      ],
+      "notes": [
+        "file cache dropped before each launch; readiness = HTTP 200 on /ready"
+      ],
+      "date": "2026-12-19",
+      "host": "7f965b419004259d44489a42e2c3af01698901a1c2e82c7aae360b1c57673df6",
+      "extension": {
+        "name": "lfm3",
+        "version": "0.8.1",
+        "revision": "3db81de9434febe9fda34bda4dc1b8db8b5a45db"
+      }
+    }
+  },
+  "suites": [
+    {
+      "id": "single-request",
+      "title": "Single request, buffered WAV",
+      "fixed": {
+        "frames": 64,
+        "audio_s": 5.12,
+        "transport": "WAV",
+        "concurrency": 1
+      },
+      "axes": [
+        "model_variant"
+      ],
+      "metrics": [
+        "wall_s",
+        "rtf"
+      ],
+      "results": [
+        {
+          "engine": "gufo",
+          "params": {
+            "model_variant": "default"
+          },
+          "status": "measured",
+          "metrics": {
+            "wall_s": {
+              "value": 0.718965,
+              "digits": 3
+            },
+            "rtf": {
+              "value": 0.140423,
+              "digits": 3
+            }
+          },
+          "run": "gufo-2026-12-19-5ada6d94-single-request"
+        }
+      ]
+    },
+    {
+      "id": "streaming",
+      "title": "Single request, streamed PCM",
+      "fixed": {
+        "frames": 64,
+        "audio_s": 5.12,
+        "transport": "PCM HTTP",
+        "concurrency": 1
+      },
+      "axes": [
+        "model_variant"
+      ],
+      "metrics": [
+        "first_audio_s",
+        "wall_s"
+      ],
+      "results": [
+        {
+          "engine": "gufo",
+          "params": {
+            "model_variant": "default"
+          },
+          "status": "measured",
+          "metrics": {
+            "wall_s": {
+              "value": 0.718415,
+              "digits": 3
+            },
+            "first_audio_s": {
+              "value": 0.022069,
+              "digits": 3
+            }
+          },
+          "run": "gufo-2026-12-19-5ada6d94-streaming"
+        }
+      ]
+    },
+    {
+      "id": "multi-request",
+      "title": "Concurrency",
+      "fixed": {
+        "frames": 64
+      },
+      "axes": [
+        "concurrency",
+        "model_variant"
+      ],
+      "metrics": [
+        "wall_s",
+        "realtime_speed_x"
+      ],
+      "description": "Wall time of each 64-frame request and the summed real-time speed of the group.",
+      "display": {
+        "columns": "model_variant"
+      },
+      "results": [
+        {
+          "engine": "gufo",
+          "params": {
+            "model_variant": "default",
+            "concurrency": 1
+          },
+          "status": "measured",
+          "metrics": {
+            "wall_s": {
+              "value": 0.716167,
+              "digits": 3
+            },
+            "realtime_speed_x": {
+              "value": 7.143752,
+              "digits": 2
+            }
+          },
+          "run": "gufo-2026-12-19-5ada6d94-multi-request"
+        },
+        {
+          "engine": "gufo",
+          "params": {
+            "model_variant": "default",
+            "concurrency": 2
+          },
+          "status": "measured",
+          "metrics": {
+            "wall_s": {
+              "value": 1.024752,
+              "digits": 3
+            },
+            "realtime_speed_x": {
+              "value": 9.88984,
+              "digits": 2
+            }
+          },
+          "run": "gufo-2026-12-19-5ada6d94-multi-request"
+        },
+        {
+          "engine": "gufo",
+          "params": {
+            "model_variant": "default",
+            "concurrency": 4
+          },
+          "status": "measured",
+          "metrics": {
+            "wall_s": {
+              "value": 1.485624,
+              "digits": 3
+            },
+            "realtime_speed_x": {
+              "value": 13.746742,
+              "digits": 2
+            }
+          },
+          "run": "gufo-2026-12-19-5ada6d94-multi-request"
+        },
+        {
+          "engine": "gufo",
+          "params": {
+            "model_variant": "default",
+            "concurrency": 8
+          },
+          "status": "measured",
+          "metrics": {
+            "wall_s": {
+              "value": 1.943846,
+              "digits": 3
+            },
+            "realtime_speed_x": {
+              "value": 20.98622,
+              "digits": 2
+            }
+          },
+          "run": "gufo-2026-12-19-5ada6d94-multi-request"
+        }
+      ]
+    },
+    {
+      "id": "concurrent-streaming",
+      "title": "Concurrent streamed requests",
+      "fixed": {
+        "frames": 64,
+        "transport": "PCM HTTP"
+      },
+      "axes": [
+        "model_variant",
+        "concurrency"
+      ],
+      "metrics": [
+        "first_audio_s",
+        "wall_s",
+        "request_realtime_speed_x",
+        "realtime_speed_x"
+      ],
+      "description": "C streamed 64-frame requests at once: first audio and real-time speed of each request, and of the group together.",
+      "results": [
+        {
+          "engine": "gufo",
+          "params": {
+            "model_variant": "default",
+            "concurrency": 1
+          },
+          "status": "measured",
+          "metrics": {
+            "wall_s": {
+              "value": 0.719135,
+              "digits": 3
+            },
+            "first_audio_s": {
+              "value": 0.02076,
+              "digits": 3
+            },
+            "request_realtime_speed_x": {
+              "value": 7.119668,
+              "digits": 2
+            },
+            "realtime_speed_x": {
+              "value": 7.115704,
+              "digits": 2
+            }
+          },
+          "run": "gufo-2026-12-19-5ada6d94-concurrent-streaming"
+        },
+        {
+          "engine": "gufo",
+          "params": {
+            "model_variant": "default",
+            "concurrency": 2
+          },
+          "status": "measured",
+          "metrics": {
+            "wall_s": {
+              "value": 1.029189,
+              "digits": 3
+            },
+            "first_audio_s": {
+              "value": 0.036882,
+              "digits": 3
+            },
+            "request_realtime_speed_x": {
+              "value": 4.974789,
+              "digits": 2
+            },
+            "realtime_speed_x": {
+              "value": 9.887032,
+              "digits": 2
+            }
+          },
+          "run": "gufo-2026-12-19-5ada6d94-concurrent-streaming"
+        },
+        {
+          "engine": "gufo",
+          "params": {
+            "model_variant": "default",
+            "concurrency": 4
+          },
+          "status": "measured",
+          "metrics": {
+            "wall_s": {
+              "value": 1.488162,
+              "digits": 3
+            },
+            "first_audio_s": {
+              "value": 0.090985,
+              "digits": 3
+            },
+            "request_realtime_speed_x": {
+              "value": 3.440486,
+              "digits": 2
+            },
+            "realtime_speed_x": {
+              "value": 13.727287,
+              "digits": 2
+            }
+          },
+          "run": "gufo-2026-12-19-5ada6d94-concurrent-streaming"
+        },
+        {
+          "engine": "gufo",
+          "params": {
+            "model_variant": "default",
+            "concurrency": 8
+          },
+          "status": "measured",
+          "metrics": {
+            "wall_s": {
+              "value": 1.948696,
+              "digits": 3
+            },
+            "first_audio_s": {
+              "value": 0.157595,
+              "digits": 3
+            },
+            "request_realtime_speed_x": {
+              "value": 2.627398,
+              "digits": 2
+            },
+            "realtime_speed_x": {
+              "value": 20.915439,
+              "digits": 2
+            }
+          },
+          "run": "gufo-2026-12-19-5ada6d94-concurrent-streaming"
+        }
+      ]
+    },
+    {
+      "id": "loading",
+      "title": "Loading time",
+      "fixed": {
+        "context": 4096
+      },
+      "axes": [
+        "model_variant"
+      ],
+      "metrics": [
+        "load_ready_s"
+      ],
+      "results": [
+        {
+          "engine": "gufo",
+          "params": {
+            "model_variant": "default"
+          },
+          "status": "measured",
+          "metrics": {
+            "load_ready_s": {
+              "value": 0.927928,
+              "digits": 2
+            }
+          },
+          "run": "gufo-2026-12-19-5ada6d94-loading"
+        }
+      ]
+    },
+    {
+      "id": "memory",
+      "title": "Memory occupation",
+      "fixed": {},
+      "axes": [
+        "workload"
+      ],
+      "metrics": [
+        "peak_device_memory_bytes"
+      ],
+      "results": [
+        {
+          "engine": "gufo",
+          "params": {
+            "workload": "64 frames"
+          },
+          "status": "measured",
+          "metrics": {
+            "peak_device_memory_bytes": {
+              "value": 4863258624
+            }
+          },
+          "run": "gufo-2026-12-19-5ada6d94-memory"
+        }
+      ]
+    }
+  ]
+}

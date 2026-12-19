@@ -2,7 +2,7 @@
   "schema": 1,
   "name": "lfm3",
   "api_version": ">= 0.3.65",
-  "version": "0.8.0",
+  "version": "0.8.1",
   "depends": [],
   "platforms": ["linux", "windows"],
   "entry": "lfm3_register",
