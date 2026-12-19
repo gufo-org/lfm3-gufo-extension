@@ -1,0 +1,109 @@
+{
+  "schema": "gufo-benchmark-samples/1",
+  "samples": [
+    {
+      "id": "transcription",
+      "kind": "transcription",
+      "title": "Transcribing a recording live",
+      "audio": "transcription.opus",
+      "audio_s": 10.0,
+      "source": "tests/functional/fixtures/audio/clear-english-voice.wav, published with the maintainer's permission",
+      "text": "It is said with truth that every building is constructed stone by stone and the same may be said of knowledge.",
+      "words": [
+        {
+          "text": "It",
+          "t": 1.921
+        },
+        {
+          "text": "is",
+          "t": 1.93
+        },
+        {
+          "text": "said",
+          "t": 2.82
+        },
+        {
+          "text": "with",
+          "t": 2.829
+        },
+        {
+          "text": "truth",
+          "t": 3.82
+        },
+        {
+          "text": "that",
+          "t": 3.83
+        },
+        {
+          "text": "every",
+          "t": 4.821
+        },
+        {
+          "text": "building",
+          "t": 4.83
+        },
+        {
+          "text": "is",
+          "t": 4.839
+        },
+        {
+          "text": "constructed",
+          "t": 5.721
+        },
+        {
+          "text": "stone",
+          "t": 6.72
+        },
+        {
+          "text": "by",
+          "t": 6.73
+        },
+        {
+          "text": "stone",
+          "t": 7.62
+        },
+        {
+          "text": "and",
+          "t": 7.629
+        },
+        {
+          "text": "the",
+          "t": 7.639
+        },
+        {
+          "text": "same",
+          "t": 8.622
+        },
+        {
+          "text": "may",
+          "t": 8.631
+        },
+        {
+          "text": "be",
+          "t": 8.64
+        },
+        {
+          "text": "said",
+          "t": 9.62
+        },
+        {
+          "text": "of",
+          "t": 9.629
+        },
+        {
+          "text": "knowledge",
+          "t": 9.639
+        },
+        {
+          "text": ".",
+          "t": 9.648
+        },
+        {
+          "text": "Extract",
+          "t": 9.927
+        }
+      ],
+      "captions": "Words as Gufo's live transcription sent them while the recording streamed at its own pace over /v1/realtime, timed from the start of the audio."
+    }
+  ]
+}
