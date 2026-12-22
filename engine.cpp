@@ -257,6 +257,10 @@ struct Session::Impl {
     // Context positions a drafter ring keeps: the drafter attends to the
     // last kContext injected positions.
     static constexpr std::size_t kContext = 8192;
+    // Fewest injected positions a proposal reads: after a restore the
+    // context starts empty, and proposals from a few rows rarely pay for
+    // their verification.
+    static constexpr std::size_t kMinContext = 32;
     speculative::Dflash2Drafter::State st;
     std::vector<Buffer> rings;  // K, V per drafter layer
     std::size_t cap{};
@@ -1856,7 +1860,10 @@ bool Session::RestoreSnapshot(std::span<const std::uint8_t> bytes,
 }
 bool Session::DraftReady() const {
   return impl_ && impl_->draft && !impl_->poisoned &&
-         impl_->model->impl_->drafter->Ready(impl_->draft->st, impl_->position);
+         impl_->model->impl_->drafter->Ready(impl_->draft->st,
+                                             impl_->position) &&
+         impl_->draft->st.valid - impl_->draft->st.first >=
+             Impl::Draft::kMinContext;
 }
 std::size_t Session::Propose(std::uint32_t anchor, std::size_t n,
                              std::uint32_t* drafts, float* confidence) {

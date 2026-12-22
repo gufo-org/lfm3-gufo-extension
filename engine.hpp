@@ -144,7 +144,8 @@ public:
   bool ReadLogits(std::span<float> logits, std::string* error = nullptr) const;
 
   // Speculative decoding with the model's drafter (GPU sessions).
-  // Whether Propose can draft at the frontier (the context is injected).
+  // Whether Propose can draft at the frontier (the context is injected, at
+  // least 32 positions of it).
   bool DraftReady() const;
   // Up to n greedy proposals after anchor, the token the next forward takes
   // at Position(), and optionally each one's draft probability; returns how
