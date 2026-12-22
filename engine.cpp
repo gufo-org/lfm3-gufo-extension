@@ -196,8 +196,7 @@ bool Model::AttachDrafter(const std::string& path, std::string* error) {
     speculative::Dflash2Drafter::Target target{.token_embd = w.embedding.data,
                                                .token_embd_norm = nullptr,
                                                .output = w.output.data,
-                                               .vocab = int(w.config.vocab),
-                                               .eps = w.config.eps};
+                                               .vocab = int(w.config.vocab)};
     auto drafter = speculative::Dflash2Drafter::Open(path, target, error);
     if (!drafter)
       return false;
