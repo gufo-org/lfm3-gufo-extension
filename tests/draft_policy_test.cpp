@@ -22,19 +22,22 @@ bool Near(double a, double b, double tol) {
 // is asked for; timed cycles fit the per-row increment of a deep context.
 void TestCosts() {
   l::DraftCosts c;
-  Require(c.NeedsPlain(), "a request starts by timing a plain step");
+  Require(!c.NeedsPlain(4096), "shallow requests draft at once");
+  Require(c.NeedsPlain(l::DraftCosts::kDeep),
+          "deep requests time a plain step first");
   Require(Near(c.Verify(5), 1.14 + 4 * 0.094, 1e-12), "short-context verify");
   c.Cycle(4, 50);  // not timed yet: ignored
   Require(Near(c.Verify(2) - c.Verify(1), 0.094, 1e-12), "untimed cycles");
   c.Plain(16);  // 128K: 16 ms a token, 8 ms a verified row
-  Require(!c.NeedsPlain(), "timed");
+  Require(!c.NeedsPlain(l::DraftCosts::kDeep), "timed");
   for (int i = 0; i < 40; ++i)
     for (std::size_t rows : {2, 3, 4, 6})
       c.Cycle(rows, 16 * 1.3 + 8.0 * double(rows - 1));
-  Require(Near(c.Verify(2) - c.Verify(1), 0.5, 1e-6), "fitted row cost");
-  Require(c.NeedsPlain(), "re-times a plain step every kPlainEvery cycles");
+  Require(Near(c.Verify(2) - c.Verify(1), 0.094 + 0.5 - 0.16, 1e-6),
+          "fitted row cost: the growth over the short-context slope");
+  Require(c.NeedsPlain(0), "re-times a plain step every kPlainEvery cycles");
   c.Plain(18);
-  Require(!c.NeedsPlain(), "re-timed");
+  Require(!c.NeedsPlain(0), "re-timed");
   // Short context: a slope below the calibrated one keeps the calibration.
   l::DraftCosts s;
   s.Plain(9.4);

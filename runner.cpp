@@ -396,7 +396,7 @@ public:
     };
     double draft_ms = 0;
     // a plain step now and then times one-token decoding at this depth
-    if (width && !s.costs.NeedsPlain() && s.session->DraftReady() &&
+    if (width && !s.costs.NeedsPlain(position) && s.session->DraftReady() &&
         !s.yield.Paused()) {
       const auto t = Clock::now();
       drafted = s.session->Propose(a, width, rows + 1, confidence);
