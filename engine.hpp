@@ -12,7 +12,10 @@ enum class ContinuationTensor {
   kFrontier,
   kConvolution,
   kKey,
-  kValue
+  kValue,
+  // The drafter's pinned rows (Model::DraftPinnedRows) of one drafter layer.
+  kDraftKey,
+  kDraftValue
 };
 class Model : public std::enable_shared_from_this<Model> {
 public:
@@ -33,6 +36,12 @@ public:
   // Sessions then inject every row they run into the drafter's context.
   bool AttachDrafter(const std::string& path, std::string* error = nullptr);
   bool HasDrafter() const;
+  // Pinned rows a session of `context` keeps of the drafter's context (the
+  // sequence's first positions; 0 without a drafter), drafter layers, and
+  // the bytes of one row of K (or V) of one layer.
+  std::size_t DraftPinnedRows(std::uint32_t context) const;
+  int DraftLayers() const;
+  std::size_t DraftRowBytes() const;
   // Most proposals one verification takes (the drafter's block - 1).
   std::size_t MaxDraft() const;
   const Config& config() const;
@@ -179,7 +188,12 @@ public:
   // Completes the frontier's logits on this session's stream.
   void PrepareLogits();
   void BeginRestore();
-  void FinishRestore(std::uint32_t position);
+  // pinned: the drafter's pinned rows the restore loaded (positions
+  // [0, pinned); 0 when it has none).
+  void FinishRestore(std::uint32_t position, std::uint32_t pinned = 0);
+  // Positions of the drafter's pinned rows that hold this sequence's rows
+  // (a checkpoint keeps them; 0 without drafting).
+  std::uint32_t DraftPinned() const;
 
 private:
   bool NpuDecisions(std::span<const std::uint32_t> tokens,

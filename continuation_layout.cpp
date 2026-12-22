@@ -3,7 +3,8 @@
 #include <algorithm>
 #include <stdexcept>
 namespace gufo::models::lfm3 {
-ContinuationLayout::ContinuationLayout(const Config& c, std::uint32_t context)
+ContinuationLayout::ContinuationLayout(const Config& c, std::uint32_t context,
+                                       std::size_t draft_pinned_bytes)
     : context_(context) {
   if (!context || context > c.context || c.layers.empty() || !c.hidden ||
       !c.vocab || !c.head_dim || !c.conv_width ||
@@ -43,6 +44,8 @@ ContinuationLayout::ContinuationLayout(const Config& c, std::uint32_t context)
         break;
     }
   }
+  if (draft_pinned_bytes)
+    add(ContinuationPart::kDraftPinned, 0, draft_pinned_bytes);
 }
 std::vector<cache::ComponentPosition> ContinuationLayout::Positions(
     std::uint32_t position) const {

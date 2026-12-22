@@ -24,6 +24,7 @@ void Check(hipError_t result) {
 struct Metadata {
   std::uint32_t version{1};
   std::uint32_t position{};
+  std::uint32_t draft_pinned{};  // positions of the drafter's pinned rows
 };
 static_assert(sizeof(Metadata) <= kContinuationMetadataBytes);
 using Coverage = std::vector<std::pair<std::size_t, std::size_t>>;
@@ -147,7 +148,11 @@ ContinuationAdapter::ContinuationAdapter(std::shared_ptr<Model> model,
                                          cache::Identity identity)
     : model_(std::move(model)),
       context_(context),
-      layout_(model_ ? model_->config() : Config{}, context),
+      layout_(model_ ? model_->config() : Config{}, context,
+              model_
+                  ? model_->DraftPinnedRows(context) * model_->DraftRowBytes() *
+                        2 * std::size_t(model_->DraftLayers())
+                  : 0),
       identity_(std::move(identity)) {
   if (identity_.empty())
     throw std::invalid_argument("invalid LFM3 adapter configuration");
@@ -323,6 +328,19 @@ ContinuationAdapter::Region ContinuationAdapter::PrivateRegion(
                                    component.layer),
           0, bytes);
       break;
+    case ContinuationPart::kDraftPinned: {
+      // ring rows [0, pinned) of each drafter layer hold positions [0, pinned)
+      const auto per = bytes / 2 / std::size_t(model_->DraftLayers());
+      for (int l = 0; l < model_->DraftLayers(); ++l) {
+        auto* k = session.ContinuationData(ContinuationTensor::kDraftKey, l);
+        auto* v = session.ContinuationData(ContinuationTensor::kDraftValue, l);
+        if (k && v) {
+          add(k, 2 * l * per, per);
+          add(v, (2 * l + 1) * per, per);
+        }
+      }
+      break;
+    }
     case ContinuationPart::kSlidingWindow: {
       const auto capacity = session.RingCapacity(component.layer);
       const auto row = bytes / 2 / capacity;
@@ -361,7 +379,8 @@ cache::Completion ContinuationAdapter::CapturePrivatePiece(
   std::array<std::byte, kContinuationMetadataBytes> host_metadata{};
   auto region = [&] {
     if (component.part == ContinuationPart::kMetadata) {
-      const Metadata metadata{.position = position};
+      const Metadata metadata{.position = position,
+                              .draft_pinned = state.session->DraftPinned()};
       std::memcpy(host_metadata.data(), &metadata, sizeof(metadata));
       return Region{{{host_metadata.data(), 0, host_metadata.size(), true}}};
     }
@@ -552,7 +571,7 @@ bool ContinuationAdapter::Validate(
   if (metadata.version != 1 ||
       metadata.position != state.expected.front().valid_rows)
     return refuse();
-  state.session->FinishRestore(metadata.position);
+  state.session->FinishRestore(metadata.position, metadata.draft_pinned);
   state.restoring = false;
   state.coverage.clear();
   state.expected.clear();

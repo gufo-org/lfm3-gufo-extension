@@ -99,9 +99,12 @@ rings' rejected slots and moves the frontier to the last kept row.
 The width per step maximises expected tokens per cost from the drafter's own
 probabilities through a calibration that learns each request's acceptance;
 requests whose cycles stop beating plain decoding decode plainly for 16
-tokens, then probe again. A prompt restored from the cache restarts the
-drafter's context at the restored frontier, so repeated prompts accept less
-than fresh ones. Concurrent requests decode in the scheduler's autoregressive
+tokens, then probe again. The drafter attends to every position and needs
+the sequence's start: its context keeps the last 8192 positions and, past
+them, the first 256 positions pinned (about 2.5 MiB per session, which
+checkpoints save too). A prompt restored from the cache restarts the
+drafter's context at the restored frontier with those pinned rows, so repeated
+prompts accept somewhat less than fresh ones. Concurrent requests decode in the scheduler's autoregressive
 batch (their features still feed the drafter); the CLI, `bench` and the NPU
 backbone do not draft.
 

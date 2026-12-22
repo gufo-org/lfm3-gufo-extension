@@ -230,6 +230,23 @@ bool Model::AttachDrafter(const std::string& path, std::string* error) {
 bool Model::HasDrafter() const {
   return impl_->drafter != nullptr;
 }
+namespace {
+// Pinned drafter rows: the LFM3 drafter attends to every position and needs
+// the sequence's start, which a ring smaller than the context would drop.
+constexpr std::size_t kDraftSink = 256, kDraftRing = 8192;
+}  // namespace
+std::size_t Model::DraftPinnedRows(std::uint32_t context) const {
+  // a ring that holds the whole context needs no pinned rows
+  return impl_->drafter && context > kDraftRing ? kDraftSink : 0;
+}
+int Model::DraftLayers() const {
+  return speculative::Dflash2Drafter::kLayers;
+}
+std::size_t Model::DraftRowBytes() const {
+  return impl_->drafter
+             ? std::size_t(impl_->drafter->kv_width()) * sizeof(gpu::Half)
+             : 0;
+}
 std::size_t Model::MaxDraft() const {
   return impl_->drafter ? std::size_t(impl_->drafter->max_draft()) : 0;
 }
@@ -255,7 +272,8 @@ struct Session::Impl {
   // ones), the sliding rings' slots it overwrites, and its logits.
   struct Draft {
     // Context positions a drafter ring keeps: the drafter attends to the
-    // last kContext injected positions.
+    // last kContext injected positions and, past them, to the pinned rows of
+    // the sequence's first Model::DraftPinnedRows positions.
     static constexpr std::size_t kContext = 8192;
     // Fewest injected positions a proposal reads: after a restore the
     // context starts empty, and proposals from a few rows rarely pay for
@@ -320,7 +338,8 @@ struct Session::Impl {
     const auto& dr = *model->impl_->drafter;
     draft = std::make_unique<Draft>();
     auto& d = *draft;
-    d.cap = std::min<std::size_t>(context, Draft::kContext);
+    d.st.sink = model->DraftPinnedRows(context);
+    d.cap = std::min<std::size_t>(context, Draft::kContext + d.st.sink);
     const auto ring = d.cap * std::size_t(dr.kv_width()) * sizeof(gpu::Half);
     for (int l = 0; l < speculative::Dflash2Drafter::kLayers; ++l) {
       d.rings.emplace_back(ring);
@@ -369,8 +388,8 @@ struct Session::Impl {
     std::lock_guard lock(model->impl_->draft_mutex);
     model->impl_->drafter->Inject(stream.value, d.st, feats, pos0, int(n));
     Check(hipStreamSynchronize(stream.value));
-    if (d.st.valid - d.st.first > d.cap)
-      d.st.first = d.st.valid - d.cap;
+    if (d.st.valid - d.st.first > d.cap - d.st.sink)
+      d.st.first = d.st.valid - (d.cap - d.st.sink);
   }
   // The pass's features into each session's drafter context, before the
   // positions advance.
@@ -405,8 +424,8 @@ struct Session::Impl {
     for (auto* owner : batch)
       if (owner->draft) {
         auto& st = owner->draft->st;
-        if (st.valid - st.first > owner->draft->cap)
-          st.first = st.valid - owner->draft->cap;
+        if (st.valid - st.first > owner->draft->cap - st.sink)
+          st.first = st.valid - (owner->draft->cap - st.sink);
       }
   }
   float* VerifyProjection(std::size_t layer) const {
@@ -428,6 +447,7 @@ struct Session::Impl {
     if (!draft)
       return;
     draft->st.first = draft->st.valid = position;
+    draft->st.sink_valid = 0;  // FinishRestore sets the pinned rows it loads
     draft->st.f_pos = position ? position - 1 : std::size_t(-1);
     draft->verify_rows = 0;
   }
@@ -1637,8 +1657,18 @@ void* Session::ContinuationData(ContinuationTensor tensor,
       return impl_->states[layer].k.data;
     case ContinuationTensor::kValue:
       return impl_->states[layer].v.data;
+    case ContinuationTensor::kDraftKey:
+      return impl_->draft ? impl_->draft->st.k[layer] : nullptr;
+    case ContinuationTensor::kDraftValue:
+      return impl_->draft ? impl_->draft->st.v[layer] : nullptr;
   }
   return nullptr;
+}
+std::uint32_t Session::DraftPinned() const {
+  if (npu_ || !impl_->draft)
+    return 0;
+  const auto& st = impl_->draft->st;
+  return std::uint32_t(std::min<std::size_t>(st.sink_valid, impl_->position));
 }
 std::uint32_t Session::RingCapacity(std::size_t layer) const {
   if (npu_)
@@ -1661,13 +1691,16 @@ void Session::BeginRestore() {
   Check(hipStreamSynchronize(impl_->stream.value));
   impl_->poisoned = true;
 }
-void Session::FinishRestore(std::uint32_t position) {
+void Session::FinishRestore(std::uint32_t position, std::uint32_t pinned) {
   if (npu_)
     NpuUnsupported("continuation restore");
   impl_->position = position;
   impl_->logits_ready = true;
   impl_->poisoned = false;
   impl_->RestartDraft();
+  if (impl_->draft)  // the pinned rows the restore loaded
+    impl_->draft->st.sink_valid =
+        std::min<std::size_t>({pinned, position, impl_->draft->st.sink});
 }
 namespace {
 constexpr std::uint32_t kSnapshotMagic = 0x334d464c, kSnapshotVersion = 2;
