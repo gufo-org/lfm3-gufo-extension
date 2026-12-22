@@ -31,5 +31,9 @@ void lfm3_provider_register(gufo::ext::Registry& registry) {
       .bench_driver = &gufo::models::lfm3::RunLfm3Bench,
       .prompt_driver = &gufo::models::lfm3::RunLfm3Prompt,
       .chat_driver = &gufo::models::lfm3::RunLfm3Chat,
+      // Each step verifies up to the drafter's block of 15 proposals.
+      .speculative_defaults = {{.backend = "dflash2",
+                                .max_draft_tokens = 15,
+                                .min_draft_tokens = 1}},
   });
 }

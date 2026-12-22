@@ -109,8 +109,9 @@ between passes; the scheduling profile asks for no layer split, since one such
 pass takes about 0.1 s at depth zero. RAM checkpoints,
 prefix reuse, cancellation recovery and restart-safe disk checkpoints use the
 component cache: full-attention rows are shared between checkpoints, while
-convolution state and sliding windows are private. Speculative decoding and image inputs remain
-unsupported. CLI chat retains its live prefix when framing permits.
+convolution state and sliding windows are private. GPU serving drafts with the
+models' DFlash2 drafters ([drafting](docs/README.md#dflash2-drafting)); the CLI,
+bench and NPU paths decode autoregressively. CLI chat retains its live prefix when framing permits.
 
 The full release API matrix still fails: several prompts produce unfinished
 reasoning or fail exact-answer/tool expectations. See [quality](docs/QUALITY.md) for

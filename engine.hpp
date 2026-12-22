@@ -28,6 +28,13 @@ public:
                                      const std::string& npu_bundle = {});
   std::unique_ptr<Session> CreateSession(std::uint32_t context,
                                          std::string* error = nullptr);
+  // Attaches a DFlash2 drafter GGUF (LiquidAI's LFM3 DFlash2: five target
+  // features, 16-row blocks) before any session exists; GPU models only.
+  // Sessions then inject every row they run into the drafter's context.
+  bool AttachDrafter(const std::string& path, std::string* error = nullptr);
+  bool HasDrafter() const;
+  // Most proposals one verification takes (the drafter's block - 1).
+  std::size_t MaxDraft() const;
   const Config& config() const;
   const Tokenizer& tokenizer() const;
   // The backbone runs on the XDNA NPU (npu/engine.hpp) when Load gets an NPU
@@ -46,6 +53,8 @@ class Session {
 public:
   static constexpr std::size_t kPrefillChunk = 512;
   static constexpr std::size_t kMaxBatch = 8;
+  // Rows of one Verify: the anchor and up to Model::MaxDraft() proposals.
+  static constexpr std::size_t kMaxVerifyRows = 16;
   ~Session();
   // d1 complete prompt: full attention is bidirectional, while
   // convolution and sliding attention remain causal. Starts from empty state.
@@ -133,6 +142,26 @@ public:
   bool RestoreSnapshot(std::span<const std::uint8_t> payload,
                        std::string* error = nullptr);
   bool ReadLogits(std::span<float> logits, std::string* error = nullptr) const;
+
+  // Speculative decoding with the model's drafter (GPU sessions).
+  // Whether Propose can draft at the frontier (the context is injected).
+  bool DraftReady() const;
+  // Up to n greedy proposals after anchor, the token the next forward takes
+  // at Position(), and optionally each one's draft probability; returns how
+  // many.
+  std::size_t Propose(std::uint32_t anchor, std::size_t n,
+                      std::uint32_t* drafts, float* confidence = nullptr);
+  // Runs tokens (the anchor and proposals, at most MaxDraft() + 1) from
+  // Position() like one-token forwards, without moving the frontier:
+  // VerifyLogits(row) are then the logits after tokens[0..row], bit for bit
+  // a one-token decode's. CommitVerify(keep) keeps the first keep rows
+  // (1 <= keep <= tokens.size()): their state, the drafter's context, and
+  // row keep - 1's logits and hidden state as the frontier's.
+  bool Verify(std::span<const std::uint32_t> tokens,
+              std::string* error = nullptr);
+  bool VerifyLogits(std::size_t row, std::span<float> logits,
+                    std::string* error = nullptr) const;
+  bool CommitVerify(std::size_t keep, std::string* error = nullptr);
 
   // Continuation components. A session with hooks is owned by the cache
   // adapter, which reads device state directly instead of through a snapshot.

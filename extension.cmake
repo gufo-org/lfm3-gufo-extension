@@ -55,6 +55,7 @@ if(TARGET gufo_lfm3_hip)
   gufo_extension_hip_sources(gufo_lfm3_hip
     SOURCES
       hip/ops.hip
+      hip/verify_ops.hip
   )
   target_compile_options(gufo_lfm3_hip PRIVATE
     $<$<COMPILE_LANGUAGE:CXX>:-O3>
@@ -237,6 +238,18 @@ gufo_extension_target(
   NAME lfm3_session_test
   SOURCES
     tests/session_test.cpp
+  LINK_LIBRARIES
+    gufo_lfm3_hip
+    gufo_lfm3
+    gufo_ext_runtime
+    ${_gufo_lfm3_test_libs}
+    hip::host
+)
+
+gufo_extension_target(
+  NAME lfm3_draft_test
+  SOURCES
+    tests/draft_test.cpp
   LINK_LIBRARIES
     gufo_lfm3_hip
     gufo_lfm3
