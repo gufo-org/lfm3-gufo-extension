@@ -104,6 +104,11 @@ public:
           "\nposition_policy=absolute-ring-v1\nadapters=none\n";
       if (vision_)
         identity += "vision=lfm3-vl-image-v1:" + vision_->Identity() + "\n";
+      // A drafter's pinned rows add a private component, so a disk cache
+      // written with them is another layout than one written without.
+      if (const auto pinned = model_->DraftPinnedRows(context_))
+        identity += "draft_pinned=dflash2-rows-v1:" + std::to_string(pinned) +
+                    "x" + std::to_string(model_->DraftRowBytes()) + "\n";
       component_identity_.assign(identity.begin(), identity.end());
     } else {
       // Without a file fingerprint the loaded model is the identity; durable
