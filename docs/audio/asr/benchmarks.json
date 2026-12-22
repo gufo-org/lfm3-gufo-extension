@@ -70,8 +70,8 @@
       "host": "7f965b419004259d44489a42e2c3af01698901a1c2e82c7aae360b1c57673df6",
       "extension": {
         "name": "lfm3",
-        "version": "0.8.1",
-        "revision": "3db81de9434febe9fda34bda4dc1b8db8b5a45db"
+        "version": "0.9.0",
+        "revision": "884e930516abe36f3673e20822b5ca2683a7437a"
       }
     },
     "gufo-2026-12-19-5ada6d94-multi-request": {
@@ -101,8 +101,8 @@
       "host": "7f965b419004259d44489a42e2c3af01698901a1c2e82c7aae360b1c57673df6",
       "extension": {
         "name": "lfm3",
-        "version": "0.8.1",
-        "revision": "3db81de9434febe9fda34bda4dc1b8db8b5a45db"
+        "version": "0.9.0",
+        "revision": "884e930516abe36f3673e20822b5ca2683a7437a"
       }
     },
     "gufo-2026-12-19-5ada6d94-memory": {
@@ -131,8 +131,8 @@
       "host": "7f965b419004259d44489a42e2c3af01698901a1c2e82c7aae360b1c57673df6",
       "extension": {
         "name": "lfm3",
-        "version": "0.8.1",
-        "revision": "3db81de9434febe9fda34bda4dc1b8db8b5a45db"
+        "version": "0.9.0",
+        "revision": "884e930516abe36f3673e20822b5ca2683a7437a"
       }
     },
     "gufo-2026-12-19-5ada6d94-loading": {
@@ -161,8 +161,8 @@
       "host": "7f965b419004259d44489a42e2c3af01698901a1c2e82c7aae360b1c57673df6",
       "extension": {
         "name": "lfm3",
-        "version": "0.8.1",
-        "revision": "3db81de9434febe9fda34bda4dc1b8db8b5a45db"
+        "version": "0.9.0",
+        "revision": "884e930516abe36f3673e20822b5ca2683a7437a"
       }
     }
   },
