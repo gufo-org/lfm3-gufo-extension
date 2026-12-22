@@ -504,9 +504,16 @@ struct Session::Impl {
         need = std::min(n, need + c.conv_width - 1);
         live_in[i] = need;
       }
-      if (features)
-        for (std::size_t i = 0; i <= feature_after.back(); ++i)
+      if (features) {
+        // Layer i + 1 reads the live_out[i] rows layer i normalized (in the
+        // split layout of that many rows), so the layer after the last
+        // feature reads every row too.
+        const auto last = feature_after.back();
+        for (std::size_t i = 0; i <= last; ++i)
           live_in[i] = live_out[i] = n;
+        if (last + 1 < L)
+          live_in[last + 1] = n;
+      }
     }
     const auto feature_floats = features ? feature_after.size() * c.hidden : 0;
     // Copies the residual stream after layer i into its feature, every row.
