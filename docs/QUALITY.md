@@ -86,6 +86,18 @@ different FP32 summation orders, so batched and serial logits differ by at most
 `0.0000067` (BF16) and `0.000015` (Q8, previously `0.000038`).
 Reset reproduces the same path's logits exactly.
 
+The explicit `lfm3_draft_test MODEL.gguf DRAFT.gguf` replays 227 greedy tokens
+after a 573-token prompt (past the 256-token sliding window, across a ring
+wrap) through verifications of 2-16 rows with one corrupted proposal each, or
+none in every fourth: all 226 kept rows' logits, the frontier after each commit
+and later one-token decodes equal plain decoding bit for bit. With a drafter
+attached, prompt passes keep the trailing layers' rows for the drafter's
+features, whose kernels then run more rows: prompt and following logits stay
+within 0.0025 of the same weights without a drafter (Q8), with the same argmax. Greedy drafting of a chat prompt emits plain decoding's
+160 tokens. `--timing` prints decode, proposal and per-width verification
+costs (Strix Halo: decode 9.6 ms, proposal 2.5 ms, verification 10.9 ms for
+one row plus 0.96 ms per further row).
+
 Tokenizer IDs match independently generated Hugging Face `tokenizers` goldens
 for ASCII, contractions, Unicode, whitespace, numbers and control framing.
 Fixed template byte goldens are independent of production constants.
@@ -106,8 +118,8 @@ spellings remain user text without splitting ordinary whitespace BPE merges.
 
 No maximum-depth or perplexity qualification has been performed. Tools,
 structured output and persistent snapshots are implemented, but full downstream
-API qualification fails as documented below. Speculative decoding and multimodal
-inputs remain unsupported. Full native
+API qualification fails as documented below. DFlash2 drafting is exact against
+one-token decoding (below); the CLI, bench and NPU paths do not draft. Full native
 256K-context quality and performance remain unqualified. These focused checks
 are opt-in and stay outside hosted model CI; only the small metadata/template
 check joins the hosted PR suite.

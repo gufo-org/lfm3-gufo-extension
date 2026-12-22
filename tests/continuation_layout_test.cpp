@@ -40,6 +40,24 @@ void TestInventory() {
   for (const auto& component : layout.Components())
     Require(component.descriptor.id.value == ++id, "IDs are dense from one");
 }
+void TestDraftPinned() {
+  const l::ContinuationLayout plain(Geometry(), 8192);
+  Require(
+      std::ranges::count(plain.Components(), l::ContinuationPart::kDraftPinned,
+                         &l::ContinuationComponent::part) == 0,
+      "no drafter, no pinned rows");
+  // 256 pinned rows, five drafter layers of K and V, 1 KiB rows
+  const std::size_t pinned = 256 * 1024 * 2 * 5;
+  const l::ContinuationLayout drafted(Geometry(), 16384, pinned);
+  const auto& last = drafted.Components().back();
+  Require(last.part == l::ContinuationPart::kDraftPinned &&
+              last.descriptor.kind == cache::ComponentKind::kPrivateState &&
+              last.descriptor.state_bytes == pinned,
+          "the drafter's pinned rows are private state");
+  Require(drafted.PrivateBytes() ==
+              l::ContinuationLayout(Geometry(), 16384).PrivateBytes() + pinned,
+          "pinned rows add their bytes");
+}
 void TestBytes() {
   const l::ContinuationLayout layout(Geometry(), 8192);
   const std::size_t expected = 65536 * 4 + 2048 * 4 +
@@ -76,6 +94,7 @@ void TestBacking() {
 int main() {
   try {
     TestInventory();
+    TestDraftPinned();
     TestBytes();
     TestPositions();
     TestBacking();

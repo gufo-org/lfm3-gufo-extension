@@ -12,7 +12,10 @@ enum class ContinuationTensor {
   kFrontier,
   kConvolution,
   kKey,
-  kValue
+  kValue,
+  // The drafter's pinned rows (Model::DraftPinnedRows) of one drafter layer.
+  kDraftKey,
+  kDraftValue
 };
 class Model : public std::enable_shared_from_this<Model> {
 public:
@@ -28,6 +31,19 @@ public:
                                      const std::string& npu_bundle = {});
   std::unique_ptr<Session> CreateSession(std::uint32_t context,
                                          std::string* error = nullptr);
+  // Attaches a DFlash2 drafter GGUF (LiquidAI's LFM3 DFlash2: five target
+  // features, 16-row blocks) before any session exists; GPU models only.
+  // Sessions then inject every row they run into the drafter's context.
+  bool AttachDrafter(const std::string& path, std::string* error = nullptr);
+  bool HasDrafter() const;
+  // Pinned rows a session of `context` keeps of the drafter's context (the
+  // sequence's first positions; 0 without a drafter), drafter layers, and
+  // the bytes of one row of K (or V) of one layer.
+  std::size_t DraftPinnedRows(std::uint32_t context) const;
+  int DraftLayers() const;
+  std::size_t DraftRowBytes() const;
+  // Most proposals one verification takes (the drafter's block - 1).
+  std::size_t MaxDraft() const;
   const Config& config() const;
   const Tokenizer& tokenizer() const;
   // The backbone runs on the XDNA NPU (npu/engine.hpp) when Load gets an NPU
@@ -46,6 +62,8 @@ class Session {
 public:
   static constexpr std::size_t kPrefillChunk = 512;
   static constexpr std::size_t kMaxBatch = 8;
+  // Rows of one Verify: the anchor and up to Model::MaxDraft() proposals.
+  static constexpr std::size_t kMaxVerifyRows = 16;
   ~Session();
   // d1 complete prompt: full attention is bidirectional, while
   // convolution and sliding attention remain causal. Starts from empty state.
@@ -134,6 +152,31 @@ public:
                        std::string* error = nullptr);
   bool ReadLogits(std::span<float> logits, std::string* error = nullptr) const;
 
+  // Speculative decoding with the model's drafter (GPU sessions).
+  // Whether Propose can draft at the frontier (the context is injected, at
+  // least 32 positions of it).
+  bool DraftReady() const;
+  // Up to n greedy proposals after anchor, the token the next forward takes
+  // at Position(), and optionally each one's draft probability; returns how
+  // many.
+  std::size_t Propose(std::uint32_t anchor, std::size_t n,
+                      std::uint32_t* drafts, float* confidence = nullptr);
+  // Runs tokens (the anchor and proposals, at most MaxDraft() + 1) from
+  // Position() like one-token forwards, without moving the frontier:
+  // VerifyLogits(row) are then the logits after tokens[0..row], bit for bit
+  // a one-token decode's. CommitVerify(keep) keeps the first keep rows
+  // (1 <= keep <= tokens.size()): their state, the drafter's context, and
+  // row keep - 1's logits and hidden state as the frontier's.
+  bool Verify(std::span<const std::uint32_t> tokens,
+              std::string* error = nullptr);
+  bool VerifyLogits(std::size_t row, std::span<float> logits,
+                    std::string* error = nullptr) const;
+  bool CommitVerify(std::size_t keep, std::string* error = nullptr);
+  // Drops a verification that will not be committed: the sliding rings get
+  // back the slots it overwrote. Forward, Verify and the batch paths drop a
+  // pending one themselves; a failure poisons the session.
+  void AbandonVerify() noexcept;
+
   // Continuation components. A session with hooks is owned by the cache
   // adapter, which reads device state directly instead of through a snapshot.
   void SetContinuationHooks(ContinuationHooks* hooks);
@@ -145,7 +188,12 @@ public:
   // Completes the frontier's logits on this session's stream.
   void PrepareLogits();
   void BeginRestore();
-  void FinishRestore(std::uint32_t position);
+  // pinned: the drafter's pinned rows the restore loaded (positions
+  // [0, pinned); 0 when it has none).
+  void FinishRestore(std::uint32_t position, std::uint32_t pinned = 0);
+  // Positions of the drafter's pinned rows that hold this sequence's rows
+  // (a checkpoint keeps them; 0 without drafting).
+  std::uint32_t DraftPinned() const;
 
 private:
   bool NpuDecisions(std::span<const std::uint32_t> tokens,

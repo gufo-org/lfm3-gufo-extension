@@ -1,6 +1,7 @@
 #include "runner.hpp"
 
 #include <algorithm>
+#include <chrono>
 #include <cstring>
 #include <future>
 #include <gufo/ext/component_cache_resources.hpp>
@@ -8,6 +9,7 @@
 #include <gufo/ext/host_budget.hpp>
 #include <gufo/ext/sampling.hpp>
 #include <gufo/ext/sha256.hpp>
+#include <optional>
 #include <sstream>
 #include <stdexcept>
 #include <utility>
@@ -15,6 +17,7 @@
 
 #include "chat_template.hpp"
 #include "continuation_adapter.hpp"
+#include "draft_policy.hpp"
 #include "npu/bundle.hpp"
 #include "vl/prompt.hpp"
 
@@ -47,9 +50,17 @@ public:
   bool logits_ready{};
   std::shared_ptr<const ImageContext> input;
   std::vector<std::vector<float>> image_rows;
+  // A selection a draft cycle drew after its last kept row: the next token,
+  // not advanced yet (SelectNext returns it).
+  std::optional<TextDecodeSelection> pending;
+  std::uint32_t pending_position{};  // the frontier it follows
+  DraftCalibration calibration;      // the request's draft acceptance
+  DraftYield yield;
+  DraftCosts costs;  // the request's measured step costs
   void Invalidate() noexcept override {
     (void)adapter_->Invalidate(*slot_);
     logits_ready = false;
+    pending.reset();
   }
 
 private:
@@ -93,6 +104,11 @@ public:
           "\nposition_policy=absolute-ring-v1\nadapters=none\n";
       if (vision_)
         identity += "vision=lfm3-vl-image-v1:" + vision_->Identity() + "\n";
+      // A drafter's pinned rows add a private component, so a disk cache
+      // written with them is another layout than one written without.
+      if (const auto pinned = model_->DraftPinnedRows(context_))
+        identity += "draft_pinned=dflash2-rows-v1:" + std::to_string(pinned) +
+                    "x" + std::to_string(model_->DraftRowBytes()) + "\n";
       component_identity_.assign(identity.begin(), identity.end());
     } else {
       // Without a file fingerprint the loaded model is the identity; durable
@@ -123,6 +139,7 @@ public:
                                std::size_t) const override {
     // The frontier changed under this state; read its logits on demand.
     Get(state).logits_ready = false;
+    Get(state).pending.reset();
   }
   TextRunnerDescriptor Descriptor() const override {
     return {.model_id = vision_ ? "LFM3-VL-2B" : "LFM3-1.7B",
@@ -132,6 +149,9 @@ public:
                              .incremental_prefill = true,
                              .final_token_advance_required = true,
                              .incremental_text_is_exact = true,
+                             // DFlash2 drafting (--dflash-model): a step
+                             // verifies the drafter's proposals.
+                             .multi_token_decode = model_->HasDrafter(),
                              // The NPU engine keeps its rows private: no
                              // cache captures or restores.
                              .prefix_reuse = !model_->OnNpu(),
@@ -237,6 +257,7 @@ public:
     s.image_rows.clear();
     if (s.input)
       s.image_rows.resize(s.input->prompt.images.size());
+    s.pending.reset();
   }
   ext::InitialOutputState InitialOutputState(
       const ChatRequest& r) const override {
@@ -253,6 +274,7 @@ public:
     auto& s = Get(state);
     if (offset != s.session->Position() || offset >= prompt.size())
       throw std::logic_error("LFM3 prefill frontier mismatch");
+    s.pending.reset();
     auto count = std::min<std::size_t>(
         {model_->OnNpu() ? std::size_t(4096) : Session::kPrefillChunk,
          max_input_tokens, prompt.size() - offset});
@@ -300,19 +322,32 @@ public:
   TextDecodeSelection SelectNext(
       TextRunnerState& state, sampling::SamplerState& sampler) const override {
     auto& s = Get(state);
+    if (s.pending) {  // a draft cycle drew it already
+      auto selection = std::move(*s.pending);
+      s.pending.reset();
+      if (s.pending_position == s.session->Position())
+        return selection;
+    }
     if (!s.logits_ready) {
       std::string error;
       Require(s.session->ReadLogits(s.logits, &error), error);
       s.logits_ready = true;
     }
-    auto token = sampler.Sample(s.logits);
+    return Select(s.logits, state, sampler);
+  }
+  // The token SelectNext selects from these logits.
+  TextDecodeSelection Select(std::span<const float> logits,
+                             TextRunnerState& state,
+                             sampling::SamplerState& sampler) const {
+    auto& s = Get(state);
+    auto token = sampler.Sample(logits);
     const bool stop = state.stop_at_eos() && model_->tokenizer().IsStop(token);
     // On the NPU the token's decode starts now; logprobs and streaming overlap
     // it.
     if (!stop && model_->OnNpu())
       s.session->Speculate(token);
     auto logprobs =
-        sampling::CollectLogprobs(s.logits, token, sampler.config().logprobs);
+        sampling::CollectLogprobs(logits, token, sampler.config().logprobs);
     if (stop)
       return {.stop = true,
               .token = token,
@@ -322,6 +357,109 @@ public:
             .token = token,
             .piece = std::string(model_->tokenizer().Piece(token)),
             .logprobs = std::move(logprobs)};
+  }
+  // A draft cycle: the anchor (the pending selection, or one from the
+  // frontier's logits), the drafter's proposals after it, and one
+  // verification of both. Each verified row's token is selected exactly as
+  // SelectNext would select it after the rows before it (same logits, the
+  // request's sampler), and proposals are kept while they equal it; the
+  // first selection that differs, or follows the last proposal, is the next
+  // anchor. Outputs therefore equal one-token decoding for any sampler.
+  TextDecodeStep DecodeStep(TextRunnerState& state, std::size_t max_tokens,
+                            sampling::SamplerState& sampler) const override {
+    if (!model_->HasDrafter())
+      return TextModelRunner::DecodeStep(state, max_tokens, sampler);
+    TextDecodeStep step;
+    if (max_tokens == 0)
+      return step;
+    auto& s = Get(state);
+    sampling::SamplerState working(sampler);
+    // Steps are timed from here: a cycle's anchor selection as a plain step's.
+    using Clock = std::chrono::steady_clock;
+    const auto step_start = Clock::now();
+    auto anchor = SelectNext(state, working);
+    if (anchor.stop) {
+      step.stop = true;
+      step.terminal_logprobs = std::move(anchor.logprobs);
+      sampler.CopyDrawStateFrom(working);
+      return step;
+    }
+    const auto a = anchor.token;
+    working.Accept(a);
+    step.selections.push_back(std::move(anchor));
+    // Room for the anchor and its proposals in the context and the request.
+    const auto position = s.session->Position();
+    const std::size_t room = context_ - position;
+    std::size_t width =
+        std::min({model_->MaxDraft(), max_tokens - 1, room ? room - 1 : 0});
+    std::uint32_t rows[Session::kMaxVerifyRows] = {a};
+    float confidence[Session::kMaxVerifyRows] = {};
+    std::size_t drafted = 0;
+    const auto ms = [](Clock::time_point since) {
+      return std::chrono::duration<double, std::milli>(Clock::now() - since)
+          .count();
+    };
+    double draft_ms = 0;
+    // a plain step now and then times one-token decoding at this depth
+    if (width && !s.costs.NeedsPlain(position) && s.session->DraftReady() &&
+        !s.yield.Paused()) {
+      const auto t = Clock::now();
+      drafted = s.session->Propose(a, width, rows + 1, confidence);
+      draft_ms = ms(t);
+      width = ChooseDraftWidth(confidence, drafted, s.calibration, s.costs);
+    } else
+      width = 0;
+    std::string error;
+    if (width == 0) {
+      if (drafted)  // drafted, but no width pays
+        s.yield.Observe(1, s.costs.Draft() + 1);
+      Require(s.session->Forward(std::span(&rows[0], 1), s.logits, &error),
+              error);
+      if (!drafted)
+        s.costs.Plain(ms(step_start));
+      s.logits_ready = true;
+      sampler.CopyDrawStateFrom(working);
+      return step;
+    }
+    Require(s.session->Verify(std::span(rows, width + 1), &error), error);
+    std::vector<float> row(model_->config().vocab);
+    std::size_t keep = 1;
+    std::optional<TextDecodeSelection> next;
+    try {
+      for (std::size_t j = 0; j <= width; ++j) {
+        Require(s.session->VerifyLogits(j, row, &error), error);
+        auto selection = Select(row, state, working);
+        if (j < width && !selection.stop && selection.token == rows[j + 1]) {
+          working.Accept(selection.token);
+          step.selections.push_back(std::move(selection));
+          ++keep;
+          continue;
+        }
+        next = std::move(selection);
+        break;
+      }
+    } catch (...) {
+      s.session->AbandonVerify();
+      throw;
+    }
+    Require(s.session->CommitVerify(keep, &error), error);
+    for (std::size_t j = 0; j < std::min(keep, width); ++j)
+      s.calibration.Observe(confidence[j], j + 1 < keep);
+    // The frontier's logits: the last kept row's.
+    Require(s.session->ReadLogits(s.logits, &error), error);
+    const double cycle_ms = ms(step_start);
+    s.costs.Cycle(width + 1, cycle_ms - draft_ms);
+    s.yield.Observe(keep, s.costs.Draft() + s.costs.Verify(width + 1));
+    s.logits_ready = true;
+    if (next) {
+      s.pending = std::move(next);
+      s.pending_position = s.session->Position();
+    }
+    step.draft_rounds = 1;
+    step.draft_tokens = width;
+    step.draft_accepted_tokens = keep - 1;
+    sampler.CopyDrawStateFrom(working);
+    return step;
   }
   void Advance(TextRunnerState& state, TextRunnerToken token) const override {
     auto& s = Get(state);
@@ -407,9 +545,17 @@ std::shared_ptr<ext::TextModelRunner> CreateLfm3Runner(
 
 std::shared_ptr<ext::TextModelRunner> CreateLfm3TextRunner(
     const ext::TextRunnerOptions& options, std::string* error) {
-  if (options.speculative.backend != ext::TextSpeculativeBackend::kDisabled) {
+  const bool dflash2 =
+      options.speculative.backend == ext::TextSpeculativeBackend::kDFlash;
+  if (options.speculative.backend != ext::TextSpeculativeBackend::kDisabled &&
+      !dflash2) {
     if (error)
-      *error = "LFM3 does not support speculative decoding";
+      *error = "LFM3: the speculative backend is dflash2";
+    return nullptr;
+  }
+  if (dflash2 && options.speculative.draft_model_path.empty()) {
+    if (error)
+      *error = "LFM3: DFlash2 needs --dflash-model";
     return nullptr;
   }
   std::string bundle;
@@ -439,6 +585,14 @@ std::shared_ptr<ext::TextModelRunner> CreateLfm3TextRunner(
       *error = e.what();
     return nullptr;
   }
+  if (dflash2 && model->OnNpu()) {
+    if (error)
+      *error = "LFM3: DFlash2 drafting runs on the GPU, not with --npu";
+    return nullptr;
+  }
+  if (dflash2 &&
+      !model->AttachDrafter(options.speculative.draft_model_path, error))
+    return nullptr;
   std::uint32_t max_context = options.max_context;
   if (max_context == 0)
     max_context = model->config().context;

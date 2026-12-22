@@ -9,12 +9,14 @@
 #include <cstdlib>
 #include <cstring>
 #include <future>
+#include <gufo/ext/experimental/dflash2_drafter.hpp>
 #include <mutex>
 #include <stdexcept>
 #include <utility>
 
 #include "continuation_hooks.hpp"
 #include "hip/ops.hpp"
+#include "hip/verify_ops.hpp"
 #include "npu/d1.hpp"
 #include "npu/engine.hpp"
 #include "upload.hpp"
@@ -62,9 +64,13 @@ std::vector<State> AllocateStates(const Config& c, std::uint32_t ctx) {
   states.reserve(c.layers.size());
   for (std::size_t i = 0; i < c.layers.size(); ++i) {
     State s;
-    if (c.layers[i] == LayerType::kConvolution)
-      s.conv = Buffer(std::size_t(c.hidden) * (c.conv_width - 1) * 4);
-    else {
+    if (c.layers[i] == LayerType::kConvolution) {
+      // A new session's convolution history is empty (hipMalloc does not
+      // clear memory, and the first prompt rows read it).
+      const auto bytes = std::size_t(c.hidden) * (c.conv_width - 1) * 4;
+      s.conv = Buffer(bytes);
+      Check(hipMemset(s.conv.data, 0, bytes));
+    } else {
       s.capacity = c.layers[i] == LayerType::kSlidingAttention
                        ? std::min(ctx, c.window)
                        : ctx;
@@ -101,6 +107,11 @@ struct Model::Impl {
   std::mutex prepared_mutex;
   std::uint32_t prepared_context{};
   std::vector<State> prepared;
+  // DFlash2 drafter (AttachDrafter): its scratch serves one call at a time.
+  std::unique_ptr<speculative::Dflash2Drafter> drafter;
+  std::mutex draft_mutex;
+  // The drafter's features, in order: the residual stream after these layers.
+  std::vector<std::size_t> feature_after;
   std::vector<State> TakeStates(std::uint32_t ctx) {
     {
       std::lock_guard lock(prepared_mutex);
@@ -177,6 +188,69 @@ const Tokenizer& Model::tokenizer() const {
 bool Model::OnNpu() const {
   return impl_->npu != nullptr || impl_->decider != nullptr;
 }
+bool Model::AttachDrafter(const std::string& path, std::string* error) {
+  try {
+    if (OnNpu() || impl_->weights.config.decision)
+      throw std::invalid_argument("LFM3 drafting needs a GPU text model");
+    const auto& w = impl_->weights;
+    if (w.embedding.type != core::GgmlType::kQ8_0 ||
+        w.output.type != core::GgmlType::kQ8_0)
+      throw std::invalid_argument(
+          "LFM3 drafting needs the Q8_0 token embedding and head");
+    speculative::Dflash2Drafter::Target target{.token_embd = w.embedding.data,
+                                               .token_embd_norm = nullptr,
+                                               .output = w.output.data,
+                                               .vocab = int(w.config.vocab)};
+    auto drafter = speculative::Dflash2Drafter::Open(path, target, error);
+    if (!drafter)
+      return false;
+    if (drafter->hidden() != int(w.config.hidden) ||
+        drafter->max_draft() + 1 > gpu::kVerifyRows)
+      throw std::invalid_argument("DFlash2 draft " + path +
+                                  ": not an LFM3 drafter");
+    // target_layers are layer inputs: feature f is the residual after layer
+    // target_layers[f] - 1.
+    std::vector<std::size_t> after;
+    for (const auto layer : drafter->target_layers()) {
+      if (layer == 0 || layer > w.config.layers.size() ||
+          (!after.empty() && layer - 1 <= after.back()))
+        throw std::invalid_argument("DFlash2 draft " + path +
+                                    ": unsupported target layers");
+      after.push_back(layer - 1);
+    }
+    impl_->feature_after = std::move(after);
+    impl_->drafter = std::move(drafter);
+    return true;
+  } catch (const std::exception& e) {
+    if (error)
+      *error = e.what();
+    return false;
+  }
+}
+bool Model::HasDrafter() const {
+  return impl_->drafter != nullptr;
+}
+namespace {
+// Pinned drafter rows: the LFM3 drafter attends to every position and needs
+// the sequence's start, which a ring smaller than the context would drop.
+constexpr std::size_t kDraftSink = 256, kDraftRing = 8192;
+}  // namespace
+std::size_t Model::DraftPinnedRows(std::uint32_t context) const {
+  // a ring that holds the whole context needs no pinned rows
+  return impl_->drafter && context > kDraftRing ? kDraftSink : 0;
+}
+int Model::DraftLayers() const {
+  return speculative::Dflash2Drafter::kLayers;
+}
+std::size_t Model::DraftRowBytes() const {
+  return impl_->drafter
+             ? std::size_t(impl_->drafter->kv_width()) * sizeof(gpu::Half)
+             : 0;
+}
+std::size_t Model::MaxDraft() const {
+  return impl_->drafter ? std::size_t(impl_->drafter->max_draft()) : 0;
+}
+static_assert(Session::kMaxVerifyRows == gpu::kVerifyRows);
 struct Session::Impl {
   static constexpr std::size_t kChunk = Session::kPrefillChunk;
   std::shared_ptr<Model> model;
@@ -192,6 +266,36 @@ struct Session::Impl {
   Buffer decision_indices, decision_hidden, decision_projected,
       decision_selected;
   std::size_t rows, decision_group_bytes{}, decision_capacity[4]{};
+  // Drafting state (the model has a drafter): the drafter's context rings,
+  // the features of the rows a pass runs, and a verification's rows: each
+  // convolution layer's in_proj rows (to keep the history of the accepted
+  // ones), the sliding rings' slots it overwrites, and its logits.
+  struct Draft {
+    // Context positions a drafter ring keeps: the drafter attends to the
+    // last kContext injected positions and, past them, to the pinned rows of
+    // the sequence's first Model::DraftPinnedRows positions.
+    static constexpr std::size_t kContext = 8192;
+    // Fewest injected positions a proposal reads: after a restore the
+    // context starts empty, and proposals from a few rows rarely pay for
+    // their verification.
+    static constexpr std::size_t kMinContext = 32;
+    speculative::Dflash2Drafter::State st;
+    std::vector<Buffer> rings;  // K, V per drafter layer
+    std::size_t cap{};
+    Buffer feats, verify_p, ring_saved, verify_logits;
+    std::vector<std::size_t> conv_slot;  // layer -> verify_p slot
+    // Features of one-token decode steps not yet in the drafter's context
+    // (positions [st.valid, st.valid + deferred_rows)): while a request
+    // decodes plainly they wait here, and the next proposal, verification or
+    // multi-row pass injects them in one call.
+    static constexpr std::size_t kDeferRows = 64;  // 2.5 MiB
+    Buffer deferred;
+    std::size_t deferred_rows{};
+    gpu::RingSlots swa{};
+    std::uint32_t swa_capacity{};
+    std::size_t verify_rows{};
+  };
+  std::unique_ptr<Draft> draft;
   Impl(std::shared_ptr<Model> m, std::uint32_t ctx, std::size_t rows = kChunk)
       : model(std::move(m)),
         context(ctx),
@@ -233,6 +337,147 @@ struct Session::Impl {
     Check(hipStreamSynchronize(stream.value));
 
     states = model->impl_->TakeStates(ctx);
+    if (model->impl_->drafter && !c.decision)
+      AllocateDraft();
+  }
+  void AllocateDraft() {
+    const auto& c = model->config();
+    const auto& dr = *model->impl_->drafter;
+    draft = std::make_unique<Draft>();
+    auto& d = *draft;
+    d.st.sink = model->DraftPinnedRows(context);
+    d.cap = std::min<std::size_t>(context, Draft::kContext + d.st.sink);
+    const auto ring = d.cap * std::size_t(dr.kv_width()) * sizeof(gpu::Half);
+    for (int l = 0; l < speculative::Dflash2Drafter::kLayers; ++l) {
+      d.rings.emplace_back(ring);
+      d.rings.emplace_back(ring);
+      d.st.k[l] = d.rings[2 * l].data;
+      d.st.v[l] = d.rings[2 * l + 1].data;
+      d.st.cap[l] = d.cap;
+    }
+    d.feats = Buffer(rows * dr.feature_floats() * 4);
+    d.deferred = Buffer(Draft::kDeferRows * dr.feature_floats() * 4);
+    std::size_t convs = 0, swas = 0;
+    d.conv_slot.assign(c.layers.size(), 0);
+    for (std::size_t i = 0; i < c.layers.size(); ++i)
+      if (c.layers[i] == LayerType::kConvolution)
+        d.conv_slot[i] = convs++;
+      else if (c.layers[i] == LayerType::kSlidingAttention)
+        ++swas;
+    d.verify_p = Buffer(convs * gpu::kVerifyRows * 3 * c.hidden * 4);
+    d.verify_logits = Buffer(std::size_t(gpu::kVerifyRows) * c.vocab * 4);
+    if (2 * swas > std::size_t(gpu::RingSlots::kMax))
+      throw std::runtime_error("LFM3 drafting: too many sliding layers");
+    std::size_t saved = 0;
+    for (std::size_t i = 0; i < c.layers.size(); ++i)
+      if (c.layers[i] == LayerType::kSlidingAttention)
+        saved += 2 * std::size_t(c.kv_heads[i]) * c.head_dim;
+    d.ring_saved = Buffer(saved * gpu::kVerifyRows * sizeof(gpu::Half));
+    std::size_t offset = 0;
+    for (std::size_t i = 0; i < c.layers.size(); ++i) {
+      if (c.layers[i] != LayerType::kSlidingAttention)
+        continue;
+      const int stride = int(c.kv_heads[i] * c.head_dim);
+      if (d.swa.count && states[i].capacity != d.swa_capacity)
+        throw std::runtime_error("LFM3 drafting: unequal sliding rings");
+      d.swa_capacity = states[i].capacity;
+      for (gpu::Half* ring : {states[i].k.halves(), states[i].v.halves()}) {
+        d.swa.ring[d.swa.count] = ring;
+        d.swa.saved[d.swa.count] = d.ring_saved.halves() + offset;
+        d.swa.stride[d.swa.count++] = stride;
+        offset += std::size_t(stride) * gpu::kVerifyRows;
+      }
+    }
+  }
+  // Injects n rows of features from position pos0 into the drafter's
+  // context, which keeps the last Draft::kContext positions.
+  void InjectDraft(const float* feats, std::size_t pos0, std::size_t n) {
+    auto& d = *draft;
+    std::lock_guard lock(model->impl_->draft_mutex);
+    model->impl_->drafter->Inject(stream.value, d.st, feats, pos0, int(n));
+    Check(hipStreamSynchronize(stream.value));
+    if (d.st.valid - d.st.first > d.cap - d.st.sink)
+      d.st.first = d.st.valid - (d.cap - d.st.sink);
+  }
+  // The deferred one-token features into the drafter's context.
+  void FlushDraft() {
+    if (!draft || !draft->deferred_rows)
+      return;
+    const auto rows = draft->deferred_rows;
+    draft->deferred_rows = 0;
+    InjectDraft(draft->deferred.floats(), draft->st.valid, rows);
+  }
+  // The pass's features into each session's drafter context, before the
+  // positions advance. A lone one-token step defers its row (FlushDraft).
+  void InjectFeatures(std::size_t n, std::span<Impl* const> batch) {
+    if (batch.empty() && n == 1 && draft->deferred_rows < Draft::kDeferRows &&
+        draft->st.valid + draft->deferred_rows == position) {
+      const auto floats = model->impl_->drafter->feature_floats();
+      Check(hipMemcpyAsync(
+          draft->deferred.floats() + draft->deferred_rows * floats,
+          draft->feats.floats(), floats * 4, hipMemcpyDeviceToDevice,
+          stream.value));
+      ++draft->deferred_rows;
+      return;
+    }
+    FlushDraft();
+    if (batch.empty()) {
+      InjectDraft(draft->feats.floats(), position, n);
+      return;
+    }
+    auto& dr = *model->impl_->drafter;
+    const auto floats = dr.feature_floats();
+    std::vector<speculative::Dflash2Drafter::Rows> rows;
+    std::lock_guard lock(model->impl_->draft_mutex);
+    const auto flush = [&] {
+      if (rows.empty())
+        return;
+      dr.InjectRows(stream.value, rows);
+      rows.clear();
+    };
+    for (std::size_t r = 0; r < batch.size(); ++r) {
+      auto& owner = *batch[r];
+      if (!owner.draft)
+        continue;
+      rows.push_back({.st = &owner.draft->st,
+                      .feats = draft->feats.floats() + r * floats,
+                      .pos0 = owner.position,
+                      .n = 1});
+      if (int(rows.size()) == dr.max_sessions())
+        flush();
+    }
+    flush();
+    Check(hipStreamSynchronize(stream.value));
+    for (auto* owner : batch)
+      if (owner->draft) {
+        auto& st = owner->draft->st;
+        if (st.valid - st.first > owner->draft->cap - st.sink)
+          st.first = st.valid - (owner->draft->cap - st.sink);
+      }
+  }
+  float* VerifyProjection(std::size_t layer) const {
+    return draft->verify_p.floats() + draft->conv_slot[layer] *
+                                          gpu::kVerifyRows * 3 *
+                                          model->config().hidden;
+  }
+  // A pending verification's overwritten sliding slots back (no commit).
+  void AbandonVerify() {
+    if (!draft || draft->verify_rows == 0)
+      return;
+    gpu::CopyRingSlots(draft->swa, int(position), 0, int(draft->verify_rows),
+                       int(draft->swa_capacity), true, stream.value);
+    Check(hipStreamSynchronize(stream.value));
+    draft->verify_rows = 0;
+  }
+  // The drafter's context restarts at position (a restore or reset).
+  void RestartDraft() {
+    if (!draft)
+      return;
+    draft->st.first = draft->st.valid = position;
+    draft->deferred_rows = 0;
+    draft->st.sink_valid = 0;  // FinishRestore sets the pinned rows it loads
+    draft->st.f_pos = position ? position - 1 : std::size_t(-1);
+    draft->verify_rows = 0;
   }
   void EnsureLogits() {
     if (logits_ready)
@@ -258,7 +503,7 @@ struct Session::Impl {
            std::span<Impl* const> batch = {}, const float* embeddings = nullptr,
            std::size_t embedding_rows = 0, bool on_device = false,
            std::span<const std::int32_t> groups = {},
-           std::span<const Segment> segments = {}) {
+           std::span<const Segment> segments = {}, bool verify = false) {
     const auto& w = model->impl_->weights;
     const auto& c = w.config;
     const auto s = stream.value;
@@ -266,6 +511,11 @@ struct Session::Impl {
     const Segment whole{0, n, !groups.empty()};
     if (segments.empty())
       segments = {&whole, 1};
+    if (!verify) {
+      AbandonVerify();
+      for (auto* owner : batch)
+        owner->AbandonVerify();
+    }
     // ForwardInputs gathers its rows into x itself.
     if (embeddings) {
       if (embeddings != x.floats())
@@ -309,7 +559,13 @@ struct Session::Impl {
     // live_out[i] rows of the residual stream.
     const auto L = c.layers.size();
     std::vector<std::size_t> live_in(L, n), live_out(L, n);
-    if (batch.empty() && !c.decision) {
+    // Drafting: the drafter reads every row's features (and a verification
+    // every row's logits), so the feature layers keep every row. Batched
+    // decode never drafts and feeds no drafter: a session that decodes alone
+    // again restarts its drafter context there (the pinned rows stay).
+    const auto& feature_after = model->impl_->feature_after;
+    const bool features = draft && !c.decision && batch.empty();
+    if (batch.empty() && !c.decision && !verify) {
       std::size_t need = 1;
       for (std::size_t i = L; i-- > 0;) {
         if (c.layers[i] == LayerType::kSlidingAttention)
@@ -320,34 +576,54 @@ struct Session::Impl {
         need = std::min(n, need + c.conv_width - 1);
         live_in[i] = need;
       }
+      if (features) {
+        // Layer i + 1 reads the live_out[i] rows layer i normalized (in the
+        // split layout of that many rows), so the layer after the last
+        // feature reads every row too.
+        const auto last = feature_after.back();
+        for (std::size_t i = 0; i <= last; ++i)
+          live_in[i] = live_out[i] = n;
+        if (last + 1 < L)
+          live_in[last + 1] = n;
+      }
     }
+    const auto feature_floats = features ? feature_after.size() * c.hidden : 0;
+    // Copies the residual stream after layer i into its feature, every row.
+    auto capture = [&](std::size_t i) {
+      for (std::size_t f = 0; f < feature_after.size(); ++f)
+        if (feature_after[f] == i)
+          Check(hipMemcpy2DAsync(
+              draft->feats.floats() + f * c.hidden, feature_floats * 4,
+              x.floats(), std::size_t(c.hidden) * 4, std::size_t(c.hidden) * 4,
+              n, hipMemcpyDeviceToDevice, s));
+    };
     // x += post(branch), then z = norm(x), as FP16 for the next projections
     // when they all read FP16 prompt inputs, over the last rows rows.
     // Returns whether z was converted.
-    auto residual_norm = [&](const float* branch, const Tensor* post,
-                             const Tensor* next,
-                             std::span<const gpu::Output> consumers,
-                             std::size_t rows) {
-      const auto o = (n - rows) * c.hidden;
-      if (branch)
-        branch += o;
-      float *xr = x.floats() + o, *zr = z.floats() + o;
-      const bool split = next && gpu::SharesSplit(consumers, rows, workspace);
-      if (gpu::ResidualNorm(branch, post && post->data ? post : nullptr, xr,
-                            next, zr, rows, c.hidden, c.eps, split, s,
-                            workspace))
-        return split;
-      if (branch) {
-        if (post && post->data)
-          norm(branch, *post, out.floats() + o, rows);
-        gpu::LaunchBatchedResidualAdd(
-            xr, post && post->data ? out.floats() + o : branch, xr, rows,
-            c.hidden, s);
-      }
-      if (next)
-        norm(xr, *next, zr, rows);
-      return false;
-    };
+    auto residual_norm =
+        [&](const float* branch, const Tensor* post, const Tensor* next,
+            std::span<const gpu::Output> consumers, std::size_t rows) {
+          const auto o = (n - rows) * c.hidden;
+          if (branch)
+            branch += o;
+          float *xr = x.floats() + o, *zr = z.floats() + o;
+          const bool split =
+              next && !verify && gpu::SharesSplit(consumers, rows, workspace);
+          if (gpu::ResidualNorm(branch, post && post->data ? post : nullptr, xr,
+                                next, zr, rows, c.hidden, c.eps, split, s,
+                                workspace))
+            return split;
+          if (branch) {
+            if (post && post->data)
+              norm(branch, *post, out.floats() + o, rows);
+            gpu::LaunchBatchedResidualAdd(
+                xr, post && post->data ? out.floats() + o : branch, xr, rows,
+                c.hidden, s);
+          }
+          if (next)
+            norm(xr, *next, zr, rows);
+          return false;
+        };
     // Projections reading the normalized input of layer i's mixer, into its
     // last live_in[i] rows.
     std::array<gpu::Output, 4> mixer;
@@ -356,7 +632,8 @@ struct Session::Impl {
       const auto& l = w.layers[i];
       const auto o = n - live_in[i];
       if (c.layers[i] == LayerType::kConvolution) {
-        mixer[0] = {&l.in_proj, p.floats() + o * 3 * c.hidden};
+        mixer[0] = {&l.in_proj, verify ? VerifyProjection(i)
+                                       : p.floats() + o * 3 * c.hidden};
         return std::span<const gpu::Output>(mixer.data(), 1);
       }
       mixer = {{{&l.q, q.floats()},
@@ -372,7 +649,44 @@ struct Session::Impl {
       const auto& l = w.layers[i];
       const auto rows_in = live_in[i], rows_out = live_out[i];
       const auto o_in = n - rows_in, o = n - rows_out;
-      if (c.layers[i] == LayerType::kConvolution) {
+      if (verify && c.layers[i] == LayerType::kConvolution) {
+        // The decode's convolution of each row; the history keeps the rows
+        // CommitVerify accepts.
+        gpu::ProjectRows(inputs, z.floats(), int(n), s);
+        gpu::ShortConv(VerifyProjection(i),
+                       static_cast<const float*>(l.conv.data),
+                       states[i].conv.floats(), a.floats(), int(n), c.hidden,
+                       c.conv_width, s, false);
+        gpu::DenseRows(l.out_proj, a.floats(), out.floats(), int(n), s);
+      } else if (verify) {
+        // Each row attends as its one-token decode would, after the rows
+        // before it.
+        gpu::ProjectRows(inputs, z.floats(), int(n), s);
+        const bool swa = c.layers[i] == LayerType::kSlidingAttention;
+        const auto* factors =
+            swa ? nullptr : static_cast<const float*>(w.rope_freqs.data);
+        auto& state = states[i];
+        const auto stride = std::size_t(c.kv_heads[i]) * c.head_dim;
+        const float* table = frequencies.floats() + (swa ? c.head_dim / 2 : 0);
+        auto* ck = state.k.halves();
+        auto* cv = state.v.halves();
+        for (std::size_t row = 0; row < n; ++row) {
+          const auto at = position + std::uint32_t(row);
+          auto* qr = q.floats() + row * c.heads * c.head_dim;
+          gpu::DecodeHeads(
+              qr, k.floats() + row * stride, v.floats() + row * stride,
+              static_cast<const float*>(l.q_norm.data),
+              static_cast<const float*>(l.k_norm.data), table, factors, ck, cv,
+              c.heads, c.kv_heads[i], c.head_dim, at, state.capacity, c.eps, s);
+          const auto slot = at % state.capacity * stride;
+          gpu::Attention(qr, ck + slot, cv + slot,
+                         gate.floats() + row * c.heads, ck, cv,
+                         a.floats() + row * c.heads * c.head_dim, 1, c.heads,
+                         c.kv_heads[i], c.head_dim, at, state.capacity,
+                         swa ? c.window : 0, s, attention_scratch.floats());
+        }
+        gpu::DenseRows(l.attn_out, a.floats(), out.floats(), int(n), s);
+      } else if (c.layers[i] == LayerType::kConvolution) {
         gpu::Project(inputs, z.floats() + o_in * c.hidden, rows_in, s,
                      workspace, split);
         if (c.decision)
@@ -484,16 +798,33 @@ struct Session::Impl {
                                  {&l.up, ff_up.floats()}};
       split =
           residual_norm(out.floats(), &l.post_norm, &l.ffn_norm, ffn, rows_out);
-      gpu::ProjectFfn(l.gate, l.up, l.down, z.floats() + o * c.hidden,
-                      ff_gate.floats(), ff_up.floats(),
-                      out.floats() + o * c.hidden, rows_out, s, workspace,
-                      split);
+      if (verify)
+        gpu::ProjectFfnRows(l.gate, l.up, l.down, z.floats(), ff_gate.floats(),
+                            ff_up.floats(), out.floats(), int(n), s);
+      else
+        gpu::ProjectFfn(l.gate, l.up, l.down, z.floats() + o * c.hidden,
+                        ff_gate.floats(), ff_up.floats(),
+                        out.floats() + o * c.hidden, rows_out, s, workspace,
+                        split);
       const bool last = i + 1 == c.layers.size();
       if (!last)
         inputs = mixer_inputs(i + 1);
       split = residual_norm(out.floats(), &l.post_ffn_norm,
                             last ? nullptr : &w.layers[i + 1].norm, inputs,
                             rows_out);
+      if (features)
+        capture(i);
+    }
+    if (verify) {
+      // Every row's normed output and logits; CommitVerify takes the kept
+      // ones' state.
+      norm(x.floats(), w.output_norm, z.floats(), n);
+      gpu::DenseRows(w.output, z.floats(), draft->verify_logits.floats(),
+                     int(n), s);
+      Check(hipGetLastError());
+      Check(hipStreamSynchronize(s));
+      draft->verify_rows = n;
+      return;
     }
     if (batch.empty()) {
       norm(x.floats() + (n - 1) * c.hidden, w.output_norm, frontier.floats(),
@@ -517,6 +848,8 @@ struct Session::Impl {
     }
     Check(hipGetLastError());
     Check(hipStreamSynchronize(s));
+    if (features)
+      InjectFeatures(n, batch);
     if (batch.empty())
       position += n;
     else
@@ -1323,6 +1656,7 @@ bool Session::Reset(std::string* error) {
     impl_->position = 0;
     impl_->logits_ready = false;
     impl_->poisoned = false;
+    impl_->RestartDraft();
     return true;
   } catch (const std::exception& e) {
     if (error)
@@ -1353,8 +1687,18 @@ void* Session::ContinuationData(ContinuationTensor tensor,
       return impl_->states[layer].k.data;
     case ContinuationTensor::kValue:
       return impl_->states[layer].v.data;
+    case ContinuationTensor::kDraftKey:
+      return impl_->draft ? impl_->draft->st.k[layer] : nullptr;
+    case ContinuationTensor::kDraftValue:
+      return impl_->draft ? impl_->draft->st.v[layer] : nullptr;
   }
   return nullptr;
+}
+std::uint32_t Session::DraftPinned() const {
+  if (npu_ || !impl_->draft)
+    return 0;
+  const auto& st = impl_->draft->st;
+  return std::uint32_t(std::min<std::size_t>(st.sink_valid, impl_->position));
 }
 std::uint32_t Session::RingCapacity(std::size_t layer) const {
   if (npu_)
@@ -1377,12 +1721,16 @@ void Session::BeginRestore() {
   Check(hipStreamSynchronize(impl_->stream.value));
   impl_->poisoned = true;
 }
-void Session::FinishRestore(std::uint32_t position) {
+void Session::FinishRestore(std::uint32_t position, std::uint32_t pinned) {
   if (npu_)
     NpuUnsupported("continuation restore");
   impl_->position = position;
   impl_->logits_ready = true;
   impl_->poisoned = false;
+  impl_->RestartDraft();
+  if (impl_->draft)  // the pinned rows the restore loaded
+    impl_->draft->st.sink_valid =
+        std::min<std::size_t>({pinned, position, impl_->draft->st.sink});
 }
 namespace {
 constexpr std::uint32_t kSnapshotMagic = 0x334d464c, kSnapshotVersion = 2;
@@ -1565,6 +1913,132 @@ bool Session::RestoreSnapshot(std::span<const std::uint8_t> bytes,
     impl_->position = position;
     impl_->logits_ready = position != 0;
     impl_->poisoned = false;
+    impl_->RestartDraft();
+    return true;
+  } catch (const std::exception& e) {
+    if (error)
+      *error = e.what();
+    return false;
+  }
+}
+bool Session::DraftReady() const {
+  if (!impl_ || !impl_->draft || impl_->poisoned)
+    return false;
+  // the deferred rows complete the context (Propose injects them)
+  const auto& d = *impl_->draft;
+  const auto valid = d.st.valid + d.deferred_rows;
+  return impl_->position > 0 && valid == impl_->position &&
+         valid - d.st.first >= Impl::Draft::kMinContext;
+}
+std::size_t Session::Propose(std::uint32_t anchor, std::size_t n,
+                             std::uint32_t* drafts, float* confidence) {
+  if (!DraftReady() || n == 0)
+    return 0;
+  auto& m = *impl_->model->impl_;
+  n = std::min<std::size_t>(n, m.drafter->max_draft());
+  std::int32_t out[speculative::Dflash2Drafter::kMaxDraft];
+  impl_->FlushDraft();
+  std::lock_guard lock(m.draft_mutex);
+  const int done = m.drafter->Propose(impl_->stream.value, impl_->draft->st,
+                                      std::int32_t(anchor), impl_->position,
+                                      int(n), out, confidence);
+  for (int i = 0; i < done; ++i)
+    drafts[i] = std::uint32_t(out[i]);
+  return std::size_t(done);
+}
+bool Session::Verify(std::span<const std::uint32_t> tokens,
+                     std::string* error) {
+  try {
+    if (!impl_)
+      throw std::invalid_argument("LFM3 on the NPU does not draft");
+    const auto& c = impl_->model->config();
+    if (!impl_->draft || impl_->poisoned || tokens.empty() ||
+        tokens.size() > std::size_t(gpu::kVerifyRows) ||
+        tokens.size() > impl_->context - impl_->position)
+      throw std::invalid_argument("invalid LFM3 verification");
+    impl_->FlushDraft();  // the commit injects after the deferred rows
+    for (auto t : tokens)
+      if (t >= c.vocab)
+        throw std::invalid_argument("LFM3 token out of range");
+    if (hooks_)
+      hooks_->BeforeWrite(impl_->position,
+                          impl_->position + std::uint32_t(tokens.size()));
+    auto& d = *impl_->draft;
+    try {
+      impl_->AbandonVerify();
+      // The sliding rings' slots these rows overwrite, for the rejected rows.
+      gpu::CopyRingSlots(d.swa, int(impl_->position), 0, int(tokens.size()),
+                         int(d.swa_capacity), false, impl_->stream.value);
+      impl_->Run(tokens, true, {}, nullptr, 0, false, {}, {}, true);
+    } catch (...) {
+      impl_->poisoned = true;
+      throw;
+    }
+    return true;
+  } catch (const std::exception& e) {
+    if (error)
+      *error = e.what();
+    return false;
+  }
+}
+void Session::AbandonVerify() noexcept {
+  if (!impl_)
+    return;
+  try {
+    impl_->AbandonVerify();
+  } catch (...) {
+    impl_->poisoned = true;
+  }
+}
+bool Session::VerifyLogits(std::size_t row, std::span<float> logits,
+                           std::string* error) const {
+  try {
+    const auto& c = impl_->model->config();
+    if (!impl_->draft || row >= impl_->draft->verify_rows ||
+        logits.size() != c.vocab)
+      throw std::invalid_argument("invalid LFM3 verification row");
+    Check(hipMemcpy(logits.data(),
+                    impl_->draft->verify_logits.floats() + row * c.vocab,
+                    logits.size_bytes(), hipMemcpyDeviceToHost));
+    return true;
+  } catch (const std::exception& e) {
+    if (error)
+      *error = e.what();
+    return false;
+  }
+}
+bool Session::CommitVerify(std::size_t keep, std::string* error) {
+  try {
+    auto& im = *impl_;
+    const auto& c = im.model->config();
+    if (!im.draft || keep == 0 || keep > im.draft->verify_rows)
+      throw std::invalid_argument("invalid LFM3 verification commit");
+    auto& d = *im.draft;
+    const auto n = d.verify_rows;
+    const auto s = im.stream.value;
+    try {
+      for (std::size_t i = 0; i < c.layers.size(); ++i)
+        if (c.layers[i] == LayerType::kConvolution)
+          gpu::ConvolutionHistoryRows(im.VerifyProjection(i),
+                                      im.states[i].conv.floats(), int(keep),
+                                      c.hidden, c.conv_width, s);
+      gpu::CopyRingSlots(d.swa, int(im.position), int(keep), int(n),
+                         int(d.swa_capacity), true, s);
+      Check(hipMemcpyAsync(
+          im.frontier.data, im.z.floats() + (keep - 1) * c.hidden,
+          std::size_t(c.hidden) * 4, hipMemcpyDeviceToDevice, s));
+      Check(hipMemcpyAsync(
+          im.logits.data, d.verify_logits.floats() + (keep - 1) * c.vocab,
+          std::size_t(c.vocab) * 4, hipMemcpyDeviceToDevice, s));
+      Check(hipStreamSynchronize(s));
+      im.InjectDraft(d.feats.floats(), im.position, keep);
+    } catch (...) {
+      im.poisoned = true;
+      throw;
+    }
+    im.position += std::uint32_t(keep);
+    im.logits_ready = true;
+    d.verify_rows = 0;
     return true;
   } catch (const std::exception& e) {
     if (error)

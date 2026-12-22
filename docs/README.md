@@ -61,8 +61,7 @@ or speed. HTTP supports Chat Completions, Responses and Messages, custom stops,
 structured JSON and native tool calls. Sessions have independent FP32 state;
 the scheduler batches up to eight autoregressive decode rows. RAM checkpoints,
 prefix reuse, cancellation recovery and restart-safe disk snapshots are wired
-through the shared serving cache. Speculative decoding and image inputs remain
-unsupported. CLI chat retains its live prefix when framing permits.
+through the shared serving cache. GPU serving drafts with DFlash2 (below). CLI chat retains its live prefix when framing permits.
 
 The full release API matrix still fails: several prompts produce unfinished
 reasoning or fail exact-answer/tool expectations. See [quality](QUALITY.md) for
@@ -75,5 +74,50 @@ temperature 0.1, top-k 50 and repetition penalty 1.1; explicit sampling controls
 override them. Historical assistant thoughts are stripped as in the official
 text-only template. The tokenizer uses LFM2's Unicode split and byte-level BPE,
 including three-digit number groups.
+
+## DFlash2 drafting
+
+LiquidAI's Q8_0 DFlash2 drafters (`LFM3-1.7B-DFlash2-Q8_0.gguf`,
+`LFM3-VL-2B-DFlash2-Q8_0.gguf`; installed by default with each model) run on
+the shared core drafter (`gufo/ext/experimental/dflash2_drafter.hpp`):
+
+```sh
+build/release/gufo serve llm --model models/lfm3/LFM3-1.7B-Q8_0.gguf \
+  --dflash-model models/lfm3/LFM3-1.7B-DFlash2-Q8_0.gguf
+```
+
+The drafter reads the residual stream after layers 2, 6, 10, 18 and 22 of
+every forwarded row (prompt rows keep every row through layer 22 when a
+drafter is attached) and proposes up to 15 tokens per step. One verification
+runs the anchor and the chosen proposals with the one-token decode's
+arithmetic: Q8_0 dots in the GEMV's order, each row's attention after the rows
+before it, and the convolution without updating its history. Its logits equal
+one-token decoding bit for bit, so every sampler's output is unchanged. The
+commit keeps the accepted rows' convolution history, restores the sliding
+rings' rejected slots and moves the frontier to the last kept row.
+
+The width per step maximises expected tokens per cost from the drafter's own
+probabilities through a calibration that learns each request's acceptance;
+requests whose cycles stop beating plain decoding decode plainly for 16
+tokens, then probe again. The drafter attends to every position and needs
+the sequence's start: its context keeps the last 8192 positions and, past
+them, the first 256 positions pinned (about 2.5 MiB per session, which
+checkpoints save too). A prompt restored from the cache restarts the
+drafter's context at the restored frontier with those pinned rows, so repeated
+prompts accept somewhat less than fresh ones. Concurrent requests decode in the scheduler's autoregressive
+batch (their features still feed the drafter); the CLI, `bench` and the NPU
+backbone do not draft.
+
+Strix Halo, HTTP C1, greedy, 256 tokens, five prompts (code, prose, a list,
+a translation, a 2.3K-token report), median of six requests, decode t/s:
+
+| Model | No drafter | DFlash2 | Accepted |
+| --- | --- | --- | --- |
+| LFM3-1.7B | 108.2-111.2 | 124.3-270.7 (1.12-2.44x) | 43-83% |
+| LFM3-VL-2B | 108.3-111.3 | 114.1-249.6 (1.03-2.24x) | 39-75% |
+
+Four of the six requests per prompt restore the prompt from the cache; the
+first, fresh request reaches 147.7-338.2 (1.7B) and 128.4-279.5 (VL) t/s.
+All 180 responses equal the no-drafter responses byte for byte.
 
 [Quality](QUALITY.md) · [Benchmarks](BENCHMARKS.md) · [Experiments](EXPERIMENTS.md)

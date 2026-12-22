@@ -55,6 +55,7 @@ if(TARGET gufo_lfm3_hip)
   gufo_extension_hip_sources(gufo_lfm3_hip
     SOURCES
       hip/ops.hip
+      hip/verify_ops.hip
   )
   target_compile_options(gufo_lfm3_hip PRIVATE
     $<$<COMPILE_LANGUAGE:CXX>:-O3>
@@ -194,6 +195,17 @@ if(TARGET lfm3_config_test)
 endif()
 
 gufo_extension_target(
+  NAME lfm3_draft_policy_test
+  SOURCES
+    tests/draft_policy_test.cpp
+)
+
+if(TARGET lfm3_draft_policy_test)
+  add_test(NAME lfm3.draft_policy COMMAND lfm3_draft_policy_test)
+  set_tests_properties(lfm3.draft_policy PROPERTIES LABELS "lfm3;cpu")
+endif()
+
+gufo_extension_target(
   NAME lfm3_ops_test
   SOURCES
     tests/ops_test.cpp
@@ -237,6 +249,18 @@ gufo_extension_target(
   NAME lfm3_session_test
   SOURCES
     tests/session_test.cpp
+  LINK_LIBRARIES
+    gufo_lfm3_hip
+    gufo_lfm3
+    gufo_ext_runtime
+    ${_gufo_lfm3_test_libs}
+    hip::host
+)
+
+gufo_extension_target(
+  NAME lfm3_draft_test
+  SOURCES
+    tests/draft_test.cpp
   LINK_LIBRARIES
     gufo_lfm3_hip
     gufo_lfm3

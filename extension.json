@@ -1,8 +1,8 @@
 {
   "schema": 1,
   "name": "lfm3",
-  "api_version": ">= 0.3.65",
-  "version": "0.8.1",
+  "api_version": ">= 0.3.125",
+  "version": "0.9.0",
   "depends": [],
   "platforms": ["linux", "windows"],
   "entry": "lfm3_register",
@@ -24,6 +24,18 @@
           },
           "include": [
             "LFM3-1.7B-Q8_0.gguf"
+          ]
+        },
+        {
+          "role": "dflash2",
+          "option": "--dflash-model",
+          "install": "default",
+          "source": {
+            "hf": "LiquidAI/LFM3-1.7B-DFlash2-GGUF",
+            "revision": "d061c25fbbc1c516a1e0ff077e0195bf860d2277"
+          },
+          "include": [
+            "LFM3-1.7B-DFlash2-Q8_0.gguf"
           ]
         }
       ]
@@ -56,6 +68,18 @@
           },
           "include": [
             "mmproj-LFM3-VL-2B-BF16.gguf"
+          ]
+        },
+        {
+          "role": "dflash2",
+          "option": "--dflash-model",
+          "install": "default",
+          "source": {
+            "hf": "LiquidAI/LFM3-VL-2B-DFlash2-GGUF",
+            "revision": "029d22bdaef815fd6ec44e9a6b01521b947a1729"
+          },
+          "include": [
+            "LFM3-VL-2B-DFlash2-Q8_0.gguf"
           ]
         }
       ]
@@ -133,10 +157,12 @@
     "gufo_lfm3_text": { "requires": ["hip"] },
     "gufo_lfm3_d1": { "requires": ["hip"] },
     "lfm3_config_test": { "requires": ["testing"], "role": "test" },
+    "lfm3_draft_policy_test": { "requires": ["testing"], "role": "test" },
     "lfm3_ops_test": { "requires": ["hip", "testing"], "role": "test" },
     "lfm3_continuation_layout_test": { "requires": ["testing"], "role": "test" },
     "lfm3_continuation_adapter_test": { "requires": ["hip", "testing"], "role": "test" },
     "lfm3_session_test": { "requires": ["hip", "testing"], "role": "test" },
+    "lfm3_draft_test": { "requires": ["hip", "testing"], "role": "test" },
     "lfm3_probe": { "requires": ["testing"], "role": "test" },
     "lfm3_prefix_probe": { "requires": ["hip", "testing"], "role": "test" },
     "lfm3_audio_test": { "requires": ["hip", "testing"], "role": "test" },
@@ -156,7 +182,13 @@
       "keys": ["gguf:lfm3"],
       "model_ids": ["LFM3-1.7B", "lfm3-1.7b", "LFM3-VL-2B", "lfm3-vl-2b"],
       "target": "gufo_lfm3_text",
-      "entry": "lfm3_provider_register"
+      "entry": "lfm3_provider_register",
+      "speculative": ["dflash2"],
+      "serving": {
+        "draft_options": {
+          "dflash2": "--dflash-model"
+        }
+      }
     },
     {
       "id": "lfm3-audio-asr",
@@ -190,6 +222,13 @@
       "commands": ["serve", "prompt", "chat", "bench", "decide"],
       "providers": ["lfm3", "lfm3-audio-asr", "lfm3-audio-tts", "d1"],
       "help": "Run the LFM3 backbone on the XDNA NPU (npu/README.md)"
+    },
+    {
+      "name": "--dflash-model",
+      "type": "path",
+      "commands": ["serve"],
+      "providers": ["lfm3"],
+      "help": "DFlash2 drafter GGUF for speculative decoding (GPU serving)"
     }
   ]
 }

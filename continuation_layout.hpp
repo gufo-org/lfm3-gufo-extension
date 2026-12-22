@@ -21,6 +21,9 @@ enum class ContinuationPart {
   // Full attention rows are final once written.
   kKey,
   kValue,
+  // The drafter's pinned rows (the sequence's first positions), K then V of
+  // each drafter layer in turn.
+  kDraftPinned,
 };
 struct ContinuationComponent {
   cache::ComponentDescriptor descriptor;
@@ -31,7 +34,9 @@ inline constexpr std::size_t kContinuationMetadataBytes = 16;
 
 class ContinuationLayout {
 public:
-  ContinuationLayout(const Config&, std::uint32_t context);
+  // draft_pinned_bytes: the drafter's pinned rows (0: no drafter).
+  ContinuationLayout(const Config&, std::uint32_t context,
+                     std::size_t draft_pinned_bytes = 0);
   [[nodiscard]] std::span<const ContinuationComponent> Components() const {
     return components_;
   }
