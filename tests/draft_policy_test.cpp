@@ -1,6 +1,7 @@
 // The DFlash2 width policy's measured costs and yield (host only).
 #include "../draft_policy.hpp"
 
+#include <algorithm>
 #include <cmath>
 #include <cstdio>
 #include <vector>
@@ -88,12 +89,39 @@ void TestYield() {
   y.Observe(4, 1.5);
   Require(!y.Paused(), "a winning probe drafts on");
 }
+
+// Probes that keep losing double the pause up to kMaxPause; a winning cycle
+// returns it to kPause.
+void TestYieldBackoff() {
+  l::DraftYield y;
+  const auto pause = [&] {
+    int n = 0;
+    while (y.Paused())
+      ++n;
+    return n;
+  };
+  while (!y.Paused())
+    y.Observe(1, 1.6);
+  int expected = l::DraftYield::kPause;
+  Require(pause() + 1 == expected, "first pause");
+  for (int probe = 0; probe < 6; ++probe) {
+    y.Observe(1, 1.6);  // one losing probe cycle pauses again
+    expected = std::min(2 * expected, l::DraftYield::kMaxPause);
+    Require(pause() == expected, "a losing probe doubles the pause");
+  }
+  y.Observe(4, 1.5);  // a winning probe
+  Require(!y.Paused(), "drafts on");
+  while (!y.Paused())
+    y.Observe(1, 1.6);
+  Require(pause() + 1 == l::DraftYield::kPause, "a win resets the pause");
+}
 }  // namespace
 
 int main() {
   TestCosts();
   TestWidth();
   TestYield();
+  TestYieldBackoff();
   if (failures)
     return 1;
   std::printf("draft policy checks passed\n");
