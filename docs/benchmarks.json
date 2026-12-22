@@ -94,8 +94,8 @@
       ],
       "extension": {
         "name": "lfm3",
-        "version": "0.8.0",
-        "revision": "cab01372d2d9ef24bab028630ab87cd471a08313"
+        "version": "0.9.0",
+        "revision": "884e930516abe36f3673e20822b5ca2683a7437a"
       },
       "notes": [
         "pp2048/tg128; depth is a cached conversation prefix of synthetic text, one text cut at every depth (8-token reply); measured turn task is recorded per row; tolerance max(32, 0.500%) on cache_n and prompt_n; actual counts per sample in rows",
@@ -112,8 +112,8 @@
       "host": "36f5ddb7c33158ce501f62bfed22e41b29b02c9abe0f002c0e614641c74a8cf0",
       "extension": {
         "name": "lfm3",
-        "version": "0.8.0",
-        "revision": "cab01372d2d9ef24bab028630ab87cd471a08313"
+        "version": "0.9.0",
+        "revision": "884e930516abe36f3673e20822b5ca2683a7437a"
       },
       "notes": [
         "gufo serve --port 53865 --sessions 8 llm --model LFM3-1.7B-Q8_0.gguf --context 4096 --served-model-name bench --think off --max-pending-per-client 8",
@@ -130,8 +130,8 @@
       "host": "36f5ddb7c33158ce501f62bfed22e41b29b02c9abe0f002c0e614641c74a8cf0",
       "extension": {
         "name": "lfm3",
-        "version": "0.8.0",
-        "revision": "cab01372d2d9ef24bab028630ab87cd471a08313"
+        "version": "0.9.0",
+        "revision": "884e930516abe36f3673e20822b5ca2683a7437a"
       },
       "notes": [
         "gufo serve --port 53865 --sessions 8 llm --model LFM3-1.7B-Q8_0.gguf --context 4096 --served-model-name bench --think off --max-pending-per-client 8",
@@ -148,8 +148,8 @@
       "host": "36f5ddb7c33158ce501f62bfed22e41b29b02c9abe0f002c0e614641c74a8cf0",
       "extension": {
         "name": "lfm3",
-        "version": "0.8.0",
-        "revision": "cab01372d2d9ef24bab028630ab87cd471a08313"
+        "version": "0.9.0",
+        "revision": "884e930516abe36f3673e20822b5ca2683a7437a"
       },
       "notes": [
         "gufo serve --port 53865 --sessions 8 llm --model LFM3-1.7B-Q8_0.gguf --context 4096 --served-model-name bench --think off --max-pending-per-client 8",
@@ -166,8 +166,8 @@
       "host": "36f5ddb7c33158ce501f62bfed22e41b29b02c9abe0f002c0e614641c74a8cf0",
       "extension": {
         "name": "lfm3",
-        "version": "0.8.0",
-        "revision": "cab01372d2d9ef24bab028630ab87cd471a08313"
+        "version": "0.9.0",
+        "revision": "884e930516abe36f3673e20822b5ca2683a7437a"
       },
       "notes": [
         "gufo serve --port 53865 --sessions 8 llm --model LFM3-1.7B-Q8_0.gguf --context 4096 --served-model-name bench --think off --max-pending-per-client 8",
@@ -184,8 +184,8 @@
       "host": "36f5ddb7c33158ce501f62bfed22e41b29b02c9abe0f002c0e614641c74a8cf0",
       "extension": {
         "name": "lfm3",
-        "version": "0.8.0",
-        "revision": "cab01372d2d9ef24bab028630ab87cd471a08313"
+        "version": "0.9.0",
+        "revision": "884e930516abe36f3673e20822b5ca2683a7437a"
       },
       "notes": [
         "gufo serve --port 53865 --sessions 8 llm --model LFM3-1.7B-Q8_0.gguf --context 4096 --served-model-name bench --think off --max-pending-per-client 8",
@@ -221,8 +221,8 @@
       ],
       "extension": {
         "name": "lfm3",
-        "version": "0.8.0",
-        "revision": "cab01372d2d9ef24bab028630ab87cd471a08313"
+        "version": "0.9.0",
+        "revision": "884e930516abe36f3673e20822b5ca2683a7437a"
       },
       "notes": [
         "peak device-global hipMemGetInfo used bytes (total - free), sampled every 250 ms during the request; idle_gib is the same counter before the server started",
@@ -257,8 +257,8 @@
       ],
       "extension": {
         "name": "lfm3",
-        "version": "0.8.0",
-        "revision": "cab01372d2d9ef24bab028630ab87cd471a08313"
+        "version": "0.9.0",
+        "revision": "884e930516abe36f3673e20822b5ca2683a7437a"
       },
       "notes": [
         "file cache reset before each launch with the supplied --drop-caches command",
