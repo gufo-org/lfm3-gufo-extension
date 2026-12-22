@@ -64,9 +64,13 @@ std::vector<State> AllocateStates(const Config& c, std::uint32_t ctx) {
   states.reserve(c.layers.size());
   for (std::size_t i = 0; i < c.layers.size(); ++i) {
     State s;
-    if (c.layers[i] == LayerType::kConvolution)
-      s.conv = Buffer(std::size_t(c.hidden) * (c.conv_width - 1) * 4);
-    else {
+    if (c.layers[i] == LayerType::kConvolution) {
+      // A new session's convolution history is empty (hipMalloc does not
+      // clear memory, and the first prompt rows read it).
+      const auto bytes = std::size_t(c.hidden) * (c.conv_width - 1) * 4;
+      s.conv = Buffer(bytes);
+      Check(hipMemset(s.conv.data, 0, bytes));
+    } else {
       s.capacity = c.layers[i] == LayerType::kSlidingAttention
                        ? std::min(ctx, c.window)
                        : ctx;
