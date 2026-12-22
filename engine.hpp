@@ -162,6 +162,10 @@ public:
   bool VerifyLogits(std::size_t row, std::span<float> logits,
                     std::string* error = nullptr) const;
   bool CommitVerify(std::size_t keep, std::string* error = nullptr);
+  // Drops a verification that will not be committed: the sliding rings get
+  // back the slots it overwrote. Forward, Verify and the batch paths drop a
+  // pending one themselves; a failure poisons the session.
+  void AbandonVerify() noexcept;
 
   // Continuation components. A session with hooks is owned by the cache
   // adapter, which reads device state directly instead of through a snapshot.

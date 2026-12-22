@@ -404,17 +404,22 @@ public:
     std::vector<float> row(model_->config().vocab);
     std::size_t keep = 1;
     std::optional<TextDecodeSelection> next;
-    for (std::size_t j = 0; j <= width; ++j) {
-      Require(s.session->VerifyLogits(j, row, &error), error);
-      auto selection = Select(row, state, working);
-      if (j < width && !selection.stop && selection.token == rows[j + 1]) {
-        working.Accept(selection.token);
-        step.selections.push_back(std::move(selection));
-        ++keep;
-        continue;
+    try {
+      for (std::size_t j = 0; j <= width; ++j) {
+        Require(s.session->VerifyLogits(j, row, &error), error);
+        auto selection = Select(row, state, working);
+        if (j < width && !selection.stop && selection.token == rows[j + 1]) {
+          working.Accept(selection.token);
+          step.selections.push_back(std::move(selection));
+          ++keep;
+          continue;
+        }
+        next = std::move(selection);
+        break;
       }
-      next = std::move(selection);
-      break;
+    } catch (...) {
+      s.session->AbandonVerify();
+      throw;
     }
     Require(s.session->CommitVerify(keep, &error), error);
     for (std::size_t j = 0; j < std::min(keep, width); ++j)

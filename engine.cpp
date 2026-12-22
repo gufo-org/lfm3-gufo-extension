@@ -410,6 +410,15 @@ struct Session::Impl {
                                           gpu::kVerifyRows * 3 *
                                           model->config().hidden;
   }
+  // A pending verification's overwritten sliding slots back (no commit).
+  void AbandonVerify() {
+    if (!draft || draft->verify_rows == 0)
+      return;
+    gpu::CopyRingSlots(draft->swa, int(position), 0, int(draft->verify_rows),
+                       int(draft->swa_capacity), true, stream.value);
+    Check(hipStreamSynchronize(stream.value));
+    draft->verify_rows = 0;
+  }
   // The drafter's context restarts at position (a restore or reset).
   void RestartDraft() {
     if (!draft)
@@ -450,6 +459,11 @@ struct Session::Impl {
     const Segment whole{0, n, !groups.empty()};
     if (segments.empty())
       segments = {&whole, 1};
+    if (!verify) {
+      AbandonVerify();
+      for (auto* owner : batch)
+        owner->AbandonVerify();
+    }
     // ForwardInputs gathers its rows into x itself.
     if (embeddings) {
       if (embeddings != x.floats())
@@ -1877,6 +1891,7 @@ bool Session::Verify(std::span<const std::uint32_t> tokens,
                           impl_->position + std::uint32_t(tokens.size()));
     auto& d = *impl_->draft;
     try {
+      impl_->AbandonVerify();
       // The sliding rings' slots these rows overwrite, for the rejected rows.
       gpu::CopyRingSlots(d.swa, int(impl_->position), 0, int(tokens.size()),
                          int(d.swa_capacity), false, impl_->stream.value);
@@ -1890,6 +1905,15 @@ bool Session::Verify(std::span<const std::uint32_t> tokens,
     if (error)
       *error = e.what();
     return false;
+  }
+}
+void Session::AbandonVerify() noexcept {
+  if (!impl_)
+    return;
+  try {
+    impl_->AbandonVerify();
+  } catch (...) {
+    impl_->poisoned = true;
   }
 }
 bool Session::VerifyLogits(std::size_t row, std::span<float> logits,
