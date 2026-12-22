@@ -34,6 +34,15 @@ pp2048 / tg128; depth is the cached prefix in tokens.
 
 ![Single user, autoregressive](artifacts/charts/single-ar.svg)
 
+## Single user, DFlash2
+
+pp2048 / tg128 with the LFM3-1.7B DFlash2 Q8_0 drafter; depth is the cached
+prefix in tokens. The mixed workload asks for a summary and a story, the
+repetitive one for a word-for-word copy; pp is the higher of the two.
+
+<!-- bench:single-drafter -->
+<!-- /bench -->
+
 ## Multiple users, autoregressive
 
 Same pp2048 prose prompt as single-user d0, tg128, context 4096 per user.
@@ -51,6 +60,13 @@ request decode rates.
 <!-- /bench -->
 
 ![Multiple users, autoregressive](artifacts/charts/multi-ar.svg)
+
+## Multiple users, DFlash2
+
+Same prompts and method as the AR table, with the drafter.
+
+<!-- bench:multi-drafter -->
+<!-- /bench -->
 
 ## Loading time
 

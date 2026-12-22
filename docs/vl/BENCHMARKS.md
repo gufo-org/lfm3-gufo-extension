@@ -6,6 +6,51 @@ this extension (November 9, 2026), release build. Positive gain favors Gufo. **T
 unmeasured: the llama.cpp reference (b12205 or newer) has not been run yet.
 [Quality](QUALITY.md) · [Benchmark configuration](artifacts/bench.json)
 
+## Single user, autoregressive
+
+Text only, pp2048 / tg128; depth is the cached prefix in tokens. The
+projector is loaded, as LFM3-VL requires; the native context is 128,000, so
+the deepest depth is 122,880.
+
+<!-- bench:single-ar -->
+<!-- /bench -->
+
+## Single user, DFlash2
+
+The same with the LFM3-VL-2B DFlash2 Q8_0 drafter; mixed and repetitive
+workloads as in the [LFM3 1.7B card](../BENCHMARKS.md#single-user-dflash2).
+
+<!-- bench:single-drafter -->
+<!-- /bench -->
+
+## Multiple users, autoregressive
+
+Same pp2048 prose prompt as single-user d0, tg128, context 4096 per user.
+
+<!-- bench:multi-ar -->
+<!-- /bench -->
+
+## Multiple users, DFlash2
+
+<!-- bench:multi-drafter -->
+<!-- /bench -->
+
+## Loading time
+
+C1, context capacity 128000, DFlash2, with the projector. Cold model files to
+HTTP readiness.
+
+<!-- bench:loading -->
+<!-- /bench -->
+
+## Memory occupation
+
+C1, context capacity 128000, AR, with the projector. Peak device memory in
+use reported by HIP.
+
+<!-- bench:memory -->
+<!-- /bench -->
+
 ## Image encoder
 
 Prompt time of a request carrying one gradient PNG and a one-line question,
