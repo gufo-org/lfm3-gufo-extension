@@ -138,23 +138,17 @@ private:
 }
 
 // Whether a request's recent cycles beat one-token decoding: a running mean
-// of emitted tokens per decode-step cost. Below one, the next tokens decode
-// plainly before drafting probes again: kPause of them, doubling up to
-// kMaxPause while the probes keep losing. A probe that loses its first cycle
-// pauses again, so a request whose drafts never pay settles near one-token
-// decoding instead of losing a few cycles every kPause tokens.
+// of emitted tokens per decode-step cost. Below one, the next kPause tokens
+// decode plainly before drafting probes again.
 class DraftYield {
 public:
-  static constexpr int kPause = 16, kMaxPause = 256;
+  static constexpr int kPause = 16;
   void Observe(std::size_t emitted, double cost) {
-    const double rate = double(emitted) / cost;
-    rate_ += 0.2 * (rate - rate_);
+    rate_ += 0.2 * (double(emitted) / cost - rate_);
     if (rate_ < 1) {
-      pause_ = next_pause_;
-      next_pause_ = std::min(2 * next_pause_, kMaxPause);
-      rate_ = 1;  // the probe: one losing cycle pauses again
-    } else if (rate >= 1)
-      next_pause_ = kPause;
+      pause_ = kPause;
+      rate_ = 1.2;  // the probe after the pause starts afresh
+    }
   }
   // Counts a plain step; whether drafting resumes on the next.
   [[nodiscard]] bool Paused() {
@@ -166,7 +160,7 @@ public:
 
 private:
   double rate_ = 1.2;
-  int pause_ = 0, next_pause_ = kPause;
+  int pause_ = 0;
 };
 
 }  // namespace gufo::models::lfm3
