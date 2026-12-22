@@ -284,6 +284,13 @@ struct Session::Impl {
     std::size_t cap{};
     Buffer feats, verify_p, ring_saved, verify_logits;
     std::vector<std::size_t> conv_slot;  // layer -> verify_p slot
+    // Features of one-token decode steps not yet in the drafter's context
+    // (positions [st.valid, st.valid + deferred_rows)): while a request
+    // decodes plainly they wait here, and the next proposal, verification or
+    // multi-row pass injects them in one call.
+    static constexpr std::size_t kDeferRows = 64;  // 2.5 MiB
+    Buffer deferred;
+    std::size_t deferred_rows{};
     gpu::RingSlots swa{};
     std::uint32_t swa_capacity{};
     std::size_t verify_rows{};
@@ -349,6 +356,7 @@ struct Session::Impl {
       d.st.cap[l] = d.cap;
     }
     d.feats = Buffer(rows * dr.feature_floats() * 4);
+    d.deferred = Buffer(Draft::kDeferRows * dr.feature_floats() * 4);
     std::size_t convs = 0, swas = 0;
     d.conv_slot.assign(c.layers.size(), 0);
     for (std::size_t i = 0; i < c.layers.size(); ++i)
@@ -391,9 +399,28 @@ struct Session::Impl {
     if (d.st.valid - d.st.first > d.cap - d.st.sink)
       d.st.first = d.st.valid - (d.cap - d.st.sink);
   }
+  // The deferred one-token features into the drafter's context.
+  void FlushDraft() {
+    if (!draft || !draft->deferred_rows)
+      return;
+    const auto rows = draft->deferred_rows;
+    draft->deferred_rows = 0;
+    InjectDraft(draft->deferred.floats(), draft->st.valid, rows);
+  }
   // The pass's features into each session's drafter context, before the
-  // positions advance.
+  // positions advance. A lone one-token step defers its row (FlushDraft).
   void InjectFeatures(std::size_t n, std::span<Impl* const> batch) {
+    if (batch.empty() && n == 1 && draft->deferred_rows < Draft::kDeferRows &&
+        draft->st.valid + draft->deferred_rows == position) {
+      const auto floats = model->impl_->drafter->feature_floats();
+      Check(hipMemcpyAsync(
+          draft->deferred.floats() + draft->deferred_rows * floats,
+          draft->feats.floats(), floats * 4, hipMemcpyDeviceToDevice,
+          stream.value));
+      ++draft->deferred_rows;
+      return;
+    }
+    FlushDraft();
     if (batch.empty()) {
       InjectDraft(draft->feats.floats(), position, n);
       return;
@@ -447,6 +474,7 @@ struct Session::Impl {
     if (!draft)
       return;
     draft->st.first = draft->st.valid = position;
+    draft->deferred_rows = 0;
     draft->st.sink_valid = 0;  // FinishRestore sets the pinned rows it loads
     draft->st.f_pos = position ? position - 1 : std::size_t(-1);
     draft->verify_rows = 0;
@@ -532,9 +560,11 @@ struct Session::Impl {
     const auto L = c.layers.size();
     std::vector<std::size_t> live_in(L, n), live_out(L, n);
     // Drafting: the drafter reads every row's features (and a verification
-    // every row's logits), so the feature layers keep every row.
+    // every row's logits), so the feature layers keep every row. Batched
+    // decode never drafts and feeds no drafter: a session that decodes alone
+    // again restarts its drafter context there (the pinned rows stay).
     const auto& feature_after = model->impl_->feature_after;
-    const bool features = draft && !c.decision;
+    const bool features = draft && !c.decision && batch.empty();
     if (batch.empty() && !c.decision && !verify) {
       std::size_t need = 1;
       for (std::size_t i = L; i-- > 0;) {
@@ -1892,11 +1922,13 @@ bool Session::RestoreSnapshot(std::span<const std::uint8_t> bytes,
   }
 }
 bool Session::DraftReady() const {
-  return impl_ && impl_->draft && !impl_->poisoned &&
-         impl_->model->impl_->drafter->Ready(impl_->draft->st,
-                                             impl_->position) &&
-         impl_->draft->st.valid - impl_->draft->st.first >=
-             Impl::Draft::kMinContext;
+  if (!impl_ || !impl_->draft || impl_->poisoned)
+    return false;
+  // the deferred rows complete the context (Propose injects them)
+  const auto& d = *impl_->draft;
+  const auto valid = d.st.valid + d.deferred_rows;
+  return impl_->position > 0 && valid == impl_->position &&
+         valid - d.st.first >= Impl::Draft::kMinContext;
 }
 std::size_t Session::Propose(std::uint32_t anchor, std::size_t n,
                              std::uint32_t* drafts, float* confidence) {
@@ -1905,6 +1937,7 @@ std::size_t Session::Propose(std::uint32_t anchor, std::size_t n,
   auto& m = *impl_->model->impl_;
   n = std::min<std::size_t>(n, m.drafter->max_draft());
   std::int32_t out[speculative::Dflash2Drafter::kMaxDraft];
+  impl_->FlushDraft();
   std::lock_guard lock(m.draft_mutex);
   const int done = m.drafter->Propose(impl_->stream.value, impl_->draft->st,
                                       std::int32_t(anchor), impl_->position,
@@ -1923,6 +1956,7 @@ bool Session::Verify(std::span<const std::uint32_t> tokens,
         tokens.size() > std::size_t(gpu::kVerifyRows) ||
         tokens.size() > impl_->context - impl_->position)
       throw std::invalid_argument("invalid LFM3 verification");
+    impl_->FlushDraft();  // the commit injects after the deferred rows
     for (auto t : tokens)
       if (t >= c.vocab)
         throw std::invalid_argument("LFM3 token out of range");

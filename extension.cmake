@@ -195,6 +195,17 @@ if(TARGET lfm3_config_test)
 endif()
 
 gufo_extension_target(
+  NAME lfm3_draft_policy_test
+  SOURCES
+    tests/draft_policy_test.cpp
+)
+
+if(TARGET lfm3_draft_policy_test)
+  add_test(NAME lfm3.draft_policy COMMAND lfm3_draft_policy_test)
+  set_tests_properties(lfm3.draft_policy PROPERTIES LABELS "lfm3;cpu")
+endif()
+
+gufo_extension_target(
   NAME lfm3_ops_test
   SOURCES
     tests/ops_test.cpp

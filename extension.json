@@ -157,6 +157,7 @@
     "gufo_lfm3_text": { "requires": ["hip"] },
     "gufo_lfm3_d1": { "requires": ["hip"] },
     "lfm3_config_test": { "requires": ["testing"], "role": "test" },
+    "lfm3_draft_policy_test": { "requires": ["testing"], "role": "test" },
     "lfm3_ops_test": { "requires": ["hip", "testing"], "role": "test" },
     "lfm3_continuation_layout_test": { "requires": ["testing"], "role": "test" },
     "lfm3_continuation_adapter_test": { "requires": ["hip", "testing"], "role": "test" },

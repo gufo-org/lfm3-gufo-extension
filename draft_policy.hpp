@@ -60,24 +60,68 @@ private:
   std::array<double, kBins> seen_{}, hit_{};
 };
 
-// Costs in one-token decode steps (Strix Halo, LFM3-1.7B Q8_0, short
-// context): the drafter's pass, and a verification of `rows` rows.
-inline constexpr double kDraftCost = 0.26;
-[[nodiscard]] inline double VerifyCost(std::size_t rows) {
-  return 1.14 + 0.094 * double(rows - 1);
-}
+// Costs in one-token decode steps: the drafter's pass and a verification of
+// `rows` rows, base + row * (rows - 1). Each verified row attends to the whole
+// context on its own, so the per-row increment grows with the depth (about
+// 0.1 steps at short context, 0.26 at 32K and 0.5 at 128K on Strix Halo):
+// a request fits it to its timed cycles (the slope of verification time over
+// rows, in units of a timed plain step) and keeps the short-context base and
+// drafter pass, so short contexts draft as calibrated there.
+class DraftCosts {
+public:
+  static constexpr double kDraft = 0.26, kVerifyBase = 1.14, kVerifyRow = 0.094;
+  // Steps between plain steps that re-time a plain step (the depth grows).
+  static constexpr int kPlainEvery = 64;
+  // Whether the next step should decode plainly to time one.
+  [[nodiscard]] bool NeedsPlain() const {
+    return plain_ms_ == 0 || since_plain_ >= kPlainEvery;
+  }
+  void Plain(double ms) {
+    plain_ms_ = plain_ms_ == 0 ? ms : plain_ms_ + kRate * (ms - plain_ms_);
+    since_plain_ = 0;
+  }
+  // A cycle's verification of `rows` rows took verify_ms.
+  void Cycle(std::size_t rows, double verify_ms) {
+    ++since_plain_;
+    if (plain_ms_ == 0)
+      return;
+    // decayed least squares of steps over rows - 1
+    const double x = double(rows - 1), y = verify_ms / plain_ms_;
+    for (double* v : {&n_, &sx_, &sy_, &sxx_, &sxy_})
+      *v *= kDecay;
+    n_ += 1;
+    sx_ += x;
+    sy_ += y;
+    sxx_ += x * x;
+    sxy_ += x * y;
+    const double var = sxx_ - sx_ * sx_ / n_;
+    if (var > kMinSpread * n_)
+      row_ = std::max(kVerifyRow, (sxy_ - sx_ * sy_ / n_) / var);
+  }
+  [[nodiscard]] double Draft() const { return kDraft; }
+  [[nodiscard]] double Verify(std::size_t rows) const {
+    return kVerifyBase + row_ * double(rows - 1);
+  }
+
+private:
+  static constexpr double kRate = 0.25, kDecay = 0.95, kMinSpread = 0.5;
+  double plain_ms_ = 0, row_ = kVerifyRow;
+  double n_ = 0, sx_ = 0, sy_ = 0, sxx_ = 0, sxy_ = 0;
+  int since_plain_ = 0;
+};
 
 // The proposals (0 .. n) to verify after drafting n, given each one's draft
 // probability: argmax over W of E[emitted] / (draft + Verify(W + 1)), W = 0
 // meaning one plain decode of the anchor.
 [[nodiscard]] inline std::size_t ChooseDraftWidth(const float* p, std::size_t n,
-                                                  const DraftCalibration& cal) {
-  double survive = 1, expect = 1, best_rate = 1 / (kDraftCost + 1);
+                                                  const DraftCalibration& cal,
+                                                  const DraftCosts& cost) {
+  double survive = 1, expect = 1, best_rate = 1 / (cost.Draft() + 1);
   std::size_t best = 0;
   for (std::size_t w = 1; w <= n; ++w) {
     survive *= cal.Estimate(p[w - 1]);
     expect += survive;
-    const double rate = expect / (kDraftCost + VerifyCost(w + 1));
+    const double rate = expect / (cost.Draft() + cost.Verify(w + 1));
     if (rate > best_rate) {
       best_rate = rate;
       best = w;

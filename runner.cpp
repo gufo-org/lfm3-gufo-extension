@@ -1,6 +1,7 @@
 #include "runner.hpp"
 
 #include <algorithm>
+#include <chrono>
 #include <cstring>
 #include <future>
 #include <gufo/ext/component_cache_resources.hpp>
@@ -55,6 +56,7 @@ public:
   std::uint32_t pending_position{};  // the frontier it follows
   DraftCalibration calibration;      // the request's draft acceptance
   DraftYield yield;
+  DraftCosts costs;  // the request's measured step costs
   void Invalidate() noexcept override {
     (void)adapter_->Invalidate(*slot_);
     logits_ready = false;
@@ -367,6 +369,9 @@ public:
       return step;
     auto& s = Get(state);
     sampling::SamplerState working(sampler);
+    // Steps are timed from here: a cycle's anchor selection as a plain step's.
+    using Clock = std::chrono::steady_clock;
+    const auto step_start = Clock::now();
     auto anchor = SelectNext(state, working);
     if (anchor.stop) {
       step.stop = true;
@@ -385,17 +390,28 @@ public:
     std::uint32_t rows[Session::kMaxVerifyRows] = {a};
     float confidence[Session::kMaxVerifyRows] = {};
     std::size_t drafted = 0;
-    if (width && s.session->DraftReady() && !s.yield.Paused()) {
+    const auto ms = [](Clock::time_point since) {
+      return std::chrono::duration<double, std::milli>(Clock::now() - since)
+          .count();
+    };
+    double draft_ms = 0;
+    // a plain step now and then times one-token decoding at this depth
+    if (width && !s.costs.NeedsPlain() && s.session->DraftReady() &&
+        !s.yield.Paused()) {
+      const auto t = Clock::now();
       drafted = s.session->Propose(a, width, rows + 1, confidence);
-      width = ChooseDraftWidth(confidence, drafted, s.calibration);
+      draft_ms = ms(t);
+      width = ChooseDraftWidth(confidence, drafted, s.calibration, s.costs);
     } else
       width = 0;
     std::string error;
     if (width == 0) {
       if (drafted)  // drafted, but no width pays
-        s.yield.Observe(1, kDraftCost + 1);
+        s.yield.Observe(1, s.costs.Draft() + 1);
       Require(s.session->Forward(std::span(&rows[0], 1), s.logits, &error),
               error);
+      if (!drafted)
+        s.costs.Plain(ms(step_start));
       s.logits_ready = true;
       sampler.CopyDrawStateFrom(working);
       return step;
@@ -424,9 +440,11 @@ public:
     Require(s.session->CommitVerify(keep, &error), error);
     for (std::size_t j = 0; j < std::min(keep, width); ++j)
       s.calibration.Observe(confidence[j], j + 1 < keep);
-    s.yield.Observe(keep, kDraftCost + VerifyCost(width + 1));
     // The frontier's logits: the last kept row's.
     Require(s.session->ReadLogits(s.logits, &error), error);
+    const double cycle_ms = ms(step_start);
+    s.costs.Cycle(width + 1, cycle_ms - draft_ms);
+    s.yield.Observe(keep, s.costs.Draft() + s.costs.Verify(width + 1));
     s.logits_ready = true;
     if (next) {
       s.pending = std::move(next);
