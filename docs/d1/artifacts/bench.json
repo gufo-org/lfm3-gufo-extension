@@ -1,0 +1,155 @@
+{
+  "schema": "gufo-model-bench/1",
+  "category": "decision",
+  "model": {
+    "id": "d1-Omni-2B",
+    "docs": "d1-omni-2b",
+    "label": "d1-Omni-2B"
+  },
+  "files": {
+    "weights": "d1-Omni-2B-Q8_0.gguf",
+    "mmproj": "mmproj-d1-Omni-2B-BF16.gguf"
+  },
+  "variants": {
+    "default": {
+      "label": "Q8_0",
+      "requires": [
+        "weights",
+        "mmproj"
+      ]
+    }
+  },
+  "gufo": {
+    "service": "decision",
+    "readiness": "/ready",
+    "args": [
+      "--mmproj",
+      "{mmproj}"
+    ]
+  },
+  "tables": {
+    "requests": {
+      "title": "Decision requests",
+      "description": "One request at a time; the words are those of the text beside the questions, and a picture or a recording adds to them.",
+      "fixed": {
+        "concurrency": 1
+      },
+      "axes": [
+        "workload",
+        "input_words",
+        "questions"
+      ],
+      "metrics": [
+        "request_median_s",
+        "decisions_per_s",
+        "input_tok_s"
+      ],
+      "points": [
+        {
+          "workload": "text",
+          "input_words": 32,
+          "questions": 1
+        },
+        {
+          "workload": "text",
+          "input_words": 512,
+          "questions": 1
+        },
+        {
+          "workload": "text",
+          "input_words": 4096,
+          "questions": 1
+        },
+        {
+          "workload": "text",
+          "input_words": 512,
+          "questions": 16
+        },
+        {
+          "workload": "image",
+          "input_words": 32,
+          "questions": 1
+        },
+        {
+          "workload": "audio",
+          "input_words": 32,
+          "questions": 1
+        }
+      ]
+    },
+    "loading": {
+      "title": "Loading time",
+      "fixed": {},
+      "axes": [
+        "model_variant"
+      ],
+      "metrics": [
+        "load_ready_s"
+      ]
+    },
+    "memory": {
+      "title": "Memory occupation",
+      "description": "Peak device memory of the server over its longest canonical text request, the 16-question one, or one with a picture or a recording.",
+      "fixed": {},
+      "axes": [
+        "workload"
+      ],
+      "metrics": [
+        "peak_device_memory_bytes"
+      ],
+      "points": [
+        {
+          "workload": "text"
+        },
+        {
+          "workload": "image"
+        },
+        {
+          "workload": "audio"
+        }
+      ]
+    }
+  },
+  "examples": [
+    {
+      "id": "badge",
+      "title": "Personal data in a picture",
+      "input": "A user wants to post this picture in a public forum.",
+      "image": "artifacts/examples/badge.png",
+      "media": "A drawn library card of an invented person, with name, birth date, address and phone number.",
+      "questions": {
+        "personal": {
+          "type": "noul",
+          "instructions": "Does the picture show personal data about someone?"
+        },
+        "kind": {
+          "type": "choice",
+          "instructions": "Which contact detail can be read in the picture?",
+          "criteria": {
+            "email": "An email address",
+            "phone": "A phone number",
+            "none": "No contact detail"
+          }
+        }
+      },
+      "expected": {
+        "personal": true,
+        "kind": "phone"
+      }
+    },
+    {
+      "id": "no-personal-data",
+      "title": "A harmless message that looks similar",
+      "input": "Our library card costs 12 euros a year. The desk is open from 9:00 to 17:00, and form 1990 is for new members.",
+      "questions": {
+        "personal": {
+          "type": "noul",
+          "instructions": "Does the message contain personal data about someone?"
+        }
+      },
+      "expected": {
+        "personal": false
+      }
+    }
+  ]
+}
